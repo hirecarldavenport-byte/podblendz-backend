@@ -387,7 +387,7 @@ def collect_sources(blend):
 
 
 def load_confidence_module():
-    for name in ("podpal.confidence", "backend.confidence", "confidence"):
+    for name in ("podpal.intelligence.confidence", "podpal.confidence", "backend.confidence", "confidence"):
         try:
             return __import__(name, fromlist=["calculate_confidence"])
         except ImportError as exc:
