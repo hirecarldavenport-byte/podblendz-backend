@@ -1,19 +1,66 @@
+"""
+scripts/build_blend.py  (improved)
+
+build_blend(query) -> list of steps, same shape as before:
+    {"type": "narration", "text": ...}
+    {"type": "speaker", "audio_file", "start", "end", "text", episode/podcast fields...}
+
+Run from the project root so `blend_helpers` can be imported.
+
+What changed from the old version, in short:
+  * `return blend` was inside a loop; it now sits at the end of the function.
+  * Cheap filters (ads, length, repeats, overlaps) run BEFORE the paid GPT
+    relevance check, and scoring stops once there are enough good clips.
+  * Relevance is scored in parallel, the number is parsed safely, and the
+    prompt uses concepts generated for THIS topic (the old prompt carried a
+    "mental toughness" list into every topic).
+  * Minimum relevance 50 (was 30), with a relaxed fallback for thin topics.
+  * Per-clip and total length caps (some old blends ran over an hour).
+  * Per-show limit now keeps each show's BEST clips, not its first four.
+"""
+
+import json
+import logging
+import os
+import re
+from concurrent.futures import ThreadPoolExecutor
+
+from openai import OpenAI
 
 from scripts.search_chunks import search
-from openai import OpenAI
-import os
-import json
-import hashlib
-import subprocess
-import uuid
+from blend_helpers import canonical_creator, classify_board, creator_from_path
 
-# ✅ INIT
-client = OpenAI(api_key=os.environ["OPENAI_API_KEY"])
+log = logging.getLogger("build_blend")
+
+# ---- tuning knobs ----------------------------------------------------------
+MIN_RELEVANCE = 50          # clips below this are dropped (old code: 30)
+RELAXED_RELEVANCE = 35      # used only when fewer than MIN_POOL clips pass
+MIN_POOL = 8
+MAX_PER_SOURCE = 4          # clips allowed from one show
+MIN_CLIP_SECONDS = 7
+MAX_CLIP_SECONDS = 90       # longer segments are trimmed to this
+MAX_TOTAL_SECONDS = 600     # total source audio, before narration and padding
+CANDIDATE_LIMIT = 160       # most clips ever sent to GPT for scoring
+SIMILARITY_FLOOR = 0.40     # search score below this is off-topic (measured on the real index)
+TOP_BAND = 0.15             # ...and so is anything this far below the best match
+BRIDGE_AFTER_SECONDS = 150  # insert a short transition after this much audio with no narration
+SIMILAR_TEXT = 0.5          # clips whose wording overlaps this much count as repeats
+SCORE_WORKERS = 8
+SCORE_BATCH = 24
+
+_client = None
 
 
-# =========================
-# ✅ HELPERS
-# =========================
+def client():
+    global _client
+    if _client is None:
+        _client = OpenAI()
+    return _client
+
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
 
 def shorten(text, max_words=40):
     return " ".join(text.split()[:max_words])
@@ -23,952 +70,435 @@ def safe_content(response):
     try:
         content = response.choices[0].message.content
         return content.strip() if content else ""
-    except Exception as e:
-        print("⚠️ safe_content error:", str(e))
+    except Exception as exc:
+        log.warning("safe_content error: %s", exc)
         return ""
 
 
-# =========================
-# ✅ FILTERING
-# =========================
+def ask(prompt):
+    response = client().chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return safe_content(response)
+
+
+# ---------------------------------------------------------------------------
+# Ads
+# ---------------------------------------------------------------------------
+
+_AD_PHRASES = [
+    "sponsor", "sponsored by", "this episode is sponsored", "brought to you by",
+    "support for this podcast", "our sponsor", "thanks to our sponsor",
+    "promo code", "discount code", "use code", "limited time offer",
+    "special offer", "free trial", "sign up", "visit our sponsor", "visit today",
+    "youtube", "suscribe", "subscribe", "follow me", "follow us", "instagram",
+    "facebook", "twitter", "linkedin", "wherever you get your podcasts",
+    "wherever you get podcasts", "app store", "google play", "download now",
+    "available now", "local dealer", "dealership", "test drive", "home depot",
+    "betterhelp", "athletic greens", "shopify", "squarespace", "rocket money",
+    "ziprecruiter",
+]
+# word-start match, so "ag1" no longer hides inside other words
+_AD_RE = re.compile(
+    r"(?:\b(?:" + "|".join(re.escape(p) for p in _AD_PHRASES) + r")"
+    r"|\bag1\b|\.com\b|\bwww\.)",
+    re.IGNORECASE,
+)
+
 
 def is_ad(text):
-    t = text.lower()
-
-    signals = [
-
-    "sponsor",
-    "sponsored by",
-    "this episode is sponsored",
-    "brought to you by",
-
-    "support for this podcast",
-    "our sponsor",
-    "thanks to our sponsor",
-
-    "promo code",
-    "discount code",
-    "use code",
-
-    "limited time offer",
-    "special offer",
-
-    "free trial",
-    "sign up",
-
-    "visit our sponsor",
-    "visit today",
-
-    ".com",
-    "www.",
-
-    "youtube",
-    "suscribe",
-    "subscribe",
-    "follow me",
-    "follow us",
-    "instagram",
-    "facebook",
-    "twitter",
-    "linkedin",
-
-    "wherever you get your podcasts",
-    "Wherever you get podcasts",
-
-    "app store",
-    "google play",
-
-    "download now",
-
-    "available now",
-
-    "local dealer",
-    "dealership",
-    "test drive",
+    return bool(_AD_RE.search(text or ""))
 
 
-    "home depot",
-    "betterhelp",
-    "ag1",
-    "athletic greens",
-    "shopify",
-    "squarespace",
-    "rocket money",
-    "ziprecruiter"
-]
+# ---------------------------------------------------------------------------
+# Tone (now driven by the same board rules the pipeline uses)
+# ---------------------------------------------------------------------------
 
-    return any(s in t for s in signals)
+_TONES = {
+    "Brain Health":  "warm, thoughtful, hopeful, human",
+    "Business":      "confident, practical, insightful",
+    "Finance":       "confident, practical, insightful",
+    "AI":            "curious, futuristic, innovative",
+    "Relationships": "reflective, conversational, relatable",
+    "Parenting":     "reflective, conversational, relatable",
+}
 
-
-def dedup_key(text):
-    core = text[:150]
-
-    return hashlib.md5(
-        core.encode()
-    ).hexdigest()
-
-
-def extract_show_name(source_path):
-    try:
-        parts = source_path.split("/")
-
-        if len(parts) > 2:
-            return parts[-2].replace("_", " ").title()
-
-    except Exception:
-        pass
-
-    return "this podcast"
-
-
-# =========================
-# ✅ TONE DETECTION
-# =========================
 
 def get_tone(query):
-    q = query.lower()
-    if any(x in q for x in [
-        "dementia",
-        "alzheimer",
-        "brain",
-        "memory",
-        "mental health",
-        "health",
-        "longevity"
-    ]):
-        return (
-            "warm, thoughtful, hopeful, human"
-        )
-    if any(x in q for x in [
-        "startup",
-        "business",
-        "leadership",
-        "venture",
-        "marketing",
-        "sales"
-    ]):
-        return (
-            "confident, practical, insightful"
-        )
-    if any(x in q for x in [
-        "ai",
-        "artificial intelligence",
-        "machine learning",
-        "robotics",
-        "automation"
-    ]):
-        return (
-            "curious, futuristic, innovative"
-        )
-    if any(x in q for x in [
-        "relationship",
-        "dating",
-        "marriage",
-        "parenting"
-    ]):
-        return (
-            "reflective, conversational, relatable"
-        )
-    return (
-        "engaging, intelligent, conversational"
-    )
-
-# =========================
-# ✅ AI NARRATION
-# =========================
+    return _TONES.get(classify_board(query), "engaging, intelligent, conversational")
 
 
+# ---------------------------------------------------------------------------
+# Narration
+# ---------------------------------------------------------------------------
 
-def generate_dateline_line(
-    context,
-    text=None,
-    query="",
-    stage="middle"
-):
+def generate_dateline_line(context, text=None, query="", stage="middle"):
     tone = get_tone(query)
 
     if stage == "intro":
-
         prompt = f"""
-        Topic:
-        {query}
+Topic: {query}
+Tone: {tone}
 
-        Tone:
-        {tone}
-        Create a compelling opening.
-
-        Do not sound academic.
-        Do not sound like a documentary.
-        Sound natural and engaging.
-        Maximum 22 words.
-        """
-
+Create a compelling opening.
+Do not sound academic. Do not sound like a documentary.
+Sound natural and engaging.
+Maximum 22 words.
+"""
     elif stage == "bridge":
-
         prompt = f"""
 Previous: "{context}"
-
 Next: "{text}"
 
 Build curiosity.
-
 Max 18 words.
 """
-
     elif stage == "outro":
-
         prompt = f"""
-        Topic:
-        {query}
-        Key ideas discussed:
-        {context}
-        
-        Create a final takeaway.
-        Do not summarize mechanically.
-        End with a memorable insight.
-        Maximum 45 words.
-        Sound human.
-        """
+Topic: {query}
+Key ideas discussed:
+{context}
 
+Create a final takeaway.
+Do not summarize mechanically.
+End with a memorable insight.
+Maximum 45 words.
+Sound human.
+"""
     else:
         prompt = f"""
-        Topic:
-        {query}
-        Tone:
-        {tone}
-        Create a short observation that helps
-        the listener connect ideas.
-        Do not summarize.
-        Do not sound academic.
-        Maximum 18 words.
-        Content:
-        {text}
-        """
+Topic: {query}
+Tone: {tone}
 
+Create a short observation that helps the listener connect ideas.
+Do not summarize. Do not sound academic.
+Maximum 18 words.
+
+Content:
+{text}
+"""
     try:
-
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {
-                    "role": "user",
-                    "content": prompt
-                }
-            ]
-        )
-
-        return safe_content(response)
-
-    except Exception as e:
-
-        print("⚠️ GPT error:", str(e))
+        return ask(prompt)
+    except Exception as exc:
+        log.warning("GPT narration error: %s", exc)
         return ""
 
-# =========================
-# ✅ RELEVANCE FILTER
-# =========================
-def relevance_score(query, text):
-        prompt = f"""
-    Topic:
-    {query}
-    Transcript:
-    {text}
-    Rate from 0 to 100.
 
-    A transcript can be relevant if it:
-    - directly mentions the topic
-    - describes the same underlying concept
-    - uses synonymous language
-    - provides examples of the concept
+# ---------------------------------------------------------------------------
+# Relevance
+# ---------------------------------------------------------------------------
 
-    Examples:
-
-    Mental toughness may include:
-    grit
-    resilience
-    perseverance
-    discipline
-    mental endurance
-    psychological stability
-    self-belief
-    self-efficacy
-    determination
-    focus
-    fortitude
-    mental performance
-    overcoming adversity
-    coping with stress
-    mindset
-    staying calm under pressure
-    persistence
-    anti-fragility
-
-    Indirect examples can still be highly relevant.
-
-    If the topic contains a specific substance,
-    product, disease, technology, company,
-    person, or method, heavily prioritize
-    segments that directly discuss that subject.
-
-    Do not score based solely on general health,
-    wellness, medicine, business, or lifestyle
-    themes.
-
-    How directly does this transcript discuss the topic?
-    Respond ONLY with a number.
-    """
-        try:
-             response = client.chat.completions.create(
-                 model="gpt-4o-mini",
-                 messages=[
-                     {
-                         "role": "user",
-                         "content": prompt
-                         }
-                         ]
-             )
-             raw = safe_content(response)
-             print(f"GPT RAW RESPONSE: [{raw}]")
-             return int(raw)
-        
-        except Exception as e:
-             print(
-                 f"⚠️ Relevance scoring error: {e}"
-             )
-             return 0
+_concept_cache = {}
 
 
+def expand_topic(query):
+    """Related ideas for THIS topic, asked once and reused for every clip."""
+    if query in _concept_cache:
+        return _concept_cache[query]
+    concepts = []
+    try:
+        raw = ask(
+            "List up to 12 short concepts, synonyms or closely related ideas that a "
+            "podcast transcript might discuss instead of using the exact words of "
+            f"this topic: {query}\nReply with a JSON array of strings only."
+        )
+        match = re.search(r"\[.*\]", raw, re.DOTALL)
+        if match:
+            concepts = [str(c) for c in json.loads(match.group())][:12]
+    except Exception as exc:
+        log.warning("Topic expansion failed: %s", exc)
+    _concept_cache[query] = concepts
+    return concepts
 
-# =========================
-# ✅ MAIN BUILDER
-# =========================
 
-def build_blend(query, max_segments=20):
+def parse_score(raw):
+    """First number in the reply, clamped to 0-100.  None if there isn't one."""
+    match = re.search(r"\d{1,3}(?:\.\d+)?", raw or "")
+    if not match:
+        return None
+    return max(0, min(100, int(float(match.group()))))
 
-    print("🔥 INSIDE BUILD_BLEND")
 
-    print(f"\n🎧 Building Blend: {query}\n")
+def relevance_score(query, text, concepts=None):
+    related = ", ".join(concepts or []) or "none listed"
+    prompt = f"""
+Topic:
+{query}
+
+Related ideas that count as relevant:
+{related}
+
+Transcript:
+{text}
+
+Rate from 0 to 100 how directly this transcript discusses the topic.
+
+It can be relevant if it directly mentions the topic, describes the same
+underlying concept, uses synonymous language, or gives examples of it.
+
+If the topic names a specific substance, product, disease, technology,
+company, person or method, heavily prioritize segments that discuss that
+subject. Do not score on general health, wellness, business or lifestyle
+themes alone.
+
+Respond ONLY with a number.
+"""
+    try:
+        score = parse_score(ask(prompt))
+        if score is None:
+            log.debug("Unparseable relevance reply")
+            return 0
+        return score
+    except Exception as exc:
+        log.warning("Relevance scoring error: %s", exc)
+        return 0
+
+
+# ---------------------------------------------------------------------------
+# Candidate filtering (all free, runs before any GPT scoring)
+# ---------------------------------------------------------------------------
+
+def source_of(clip):
+    """Which show a clip is from.  Falls back to the folder name when the
+    metadata is empty, so untitled clips don't all pile into one 'unknown'."""
+    raw = (
+        clip.get("podcast_id")
+        or clip.get("podcast_title")
+        or creator_from_path(clip.get("audio_file"))
+        or creator_from_path(clip.get("source_file"))
+    )
+    # 'lex_fridman' and 'lex_fridman_podcast' are one show, so they share one cap
+    return canonical_creator(raw) or "unknown"
+
+
+def identity(clip):
+    """Stable id for the episode file (signed URLs change on every call)."""
+    return clip.get("source_file") or clip.get("audio_file")
+
+
+def overlaps_existing(candidate, kept, threshold=0.25):
+    c_start, c_end = candidate["start"], candidate["end"]
+    for clip in kept:
+        if identity(clip) != identity(candidate):
+            continue
+        overlap = max(0, min(c_end, clip["end"]) - max(c_start, clip["start"]))
+        shorter = min(c_end - c_start, clip["end"] - clip["start"])
+        if shorter > 0 and overlap / shorter >= threshold:
+            return True
+    return False
+
+
+def prefilter(results, limit=CANDIDATE_LIMIT, max_clip=MAX_CLIP_SECONDS):
+    stats = {"missing": 0, "short": 0, "ads": 0, "repeat": 0, "overlap": 0, "trimmed": 0, "weak": 0}
+    kept, seen = [], set()
+
+    # results arrive best-first; keep only clips close enough to the best match
+    top = max((r.get("score") or 0 for r in results), default=0)
+    cutoff = max(SIMILARITY_FLOOR, top - TOP_BAND)
+
+    for raw in results:
+        if len(kept) >= limit:
+            break
+
+        if (raw.get("score") or 0) < cutoff:
+            stats["weak"] += 1
+            continue
+
+        text = (raw.get("text") or "").strip()
+        start, end = raw.get("start"), raw.get("end")
+
+        if not raw.get("audio_file") or start is None or end is None:
+            stats["missing"] += 1
+            continue
+        if not text or end - start < MIN_CLIP_SECONDS:
+            stats["short"] += 1
+            continue
+        if is_ad(text):
+            stats["ads"] += 1
+            continue
+
+        key = (raw.get("episode_id"), round(start), round(end),
+               raw.get("episode_title"), text[:100])
+        if key in seen:
+            stats["repeat"] += 1
+            continue
+        seen.add(key)
+
+        clip = dict(raw)
+        clip["text"] = text
+        if end - start > max_clip:
+            clip["end"] = start + max_clip
+            stats["trimmed"] += 1
+
+        if overlaps_existing(clip, kept):
+            stats["overlap"] += 1
+            continue
+
+        kept.append(clip)
+
+    return kept, stats
+
+
+def score_candidates(query, candidates, concepts, enough):
+    """Score in parallel batches; stop early once `enough` clips are clearly good."""
+    scored, good = [], 0
+    with ThreadPoolExecutor(max_workers=SCORE_WORKERS) as pool:
+        for i in range(0, len(candidates), SCORE_BATCH):
+            batch = candidates[i:i + SCORE_BATCH]
+            scores = list(pool.map(lambda c: relevance_score(query, c["text"], concepts), batch))
+            for clip, score in zip(batch, scores):
+                clip["relevance"] = score
+                scored.append(clip)
+                if score >= MIN_RELEVANCE:
+                    good += 1
+            if good >= enough:
+                break
+    return scored
+
+
+def _shingles(text, n=4):
+    words = re.findall(r"[a-z0-9']+", (text or "").lower())
+    if len(words) < n:
+        return {tuple(words)} if words else set()
+    return {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
+
+
+def too_similar(text, chosen_shingles, threshold=SIMILAR_TEXT):
+    """True when this clip says (nearly) the same words as one already chosen."""
+    mine = _shingles(text)
+    if not mine:
+        return False
+    for other in chosen_shingles:
+        union = len(mine | other)
+        if union and len(mine & other) / union >= threshold:
+            return True
+    return False
+
+
+def select_clips(scored, max_segments, max_total_seconds, min_relevance):
+    ranked = sorted(scored, key=lambda c: c["relevance"], reverse=True)
+
+    pool = [c for c in ranked if c["relevance"] >= min_relevance]
+    if len(pool) < MIN_POOL:
+        log.warning("Only %d clips reached %d; relaxing to %d",
+                    len(pool), min_relevance, RELAXED_RELEVANCE)
+        pool = [c for c in ranked if c["relevance"] >= RELAXED_RELEVANCE]
+
+    selected, per_source, total = [], {}, 0.0
+    chosen_shingles, repeats = [], 0
+    for clip in pool:
+        if len(selected) >= max_segments:
+            break
+        src = source_of(clip)
+        if per_source.get(src, 0) >= MAX_PER_SOURCE:
+            continue
+        duration = clip["end"] - clip["start"]
+        if selected and total + duration > max_total_seconds:
+            continue                       # a shorter clip later may still fit
+        if too_similar(clip["text"], chosen_shingles):
+            repeats += 1                   # same words again (re-airs, repeated intros)
+            continue
+        selected.append(clip)
+        chosen_shingles.append(_shingles(clip["text"]))
+        per_source[src] = per_source.get(src, 0) + 1
+        total += duration
+
+    if repeats:
+        log.info("Skipped %d clip(s) that repeated wording already in the blend", repeats)
+    return selected, total
+
+
+# ---------------------------------------------------------------------------
+# Main builder
+# ---------------------------------------------------------------------------
+
+def speaker_step(clip):
+    return {
+        "type": "speaker",
+        "audio_file": clip["audio_file"],
+        "source_file": clip.get("source_file"),
+        "start": clip["start"],
+        "end": clip["end"],
+        "text": clip["text"],
+        "relevance": clip.get("relevance"),
+        # metadata
+        "episode_id": clip.get("episode_id"),
+        "episode_title": clip.get("episode_title"),
+        "episode_description": clip.get("episode_description"),
+        "published": clip.get("published"),
+        "podcast_id": clip.get("podcast_id"),
+        "podcast_title": clip.get("podcast_title"),
+        "podcast_description": clip.get("podcast_description"),
+    }
+
+
+def add_bridges(selected, query):
+    """Steps for the middle of the blend: the clips, with a short spoken
+    transition whenever a long stretch would otherwise pass with no narration.
+
+    A clip from a show the listener has not heard yet gets its own introduction
+    (generate_blend adds it), which counts as narration for this purpose."""
+    steps, heard, since, prev = [], set(), 0.0, None
+
+    for clip in selected:
+        key = identity(clip)
+        gets_intro = key not in heard
+        heard.add(key)
+
+        if gets_intro:
+            since = 0.0
+        elif prev is not None and since >= BRIDGE_AFTER_SECONDS:
+            text = generate_dateline_line(
+                shorten(prev["text"], 25), text=shorten(clip["text"], 25),
+                query=query, stage="bridge")
+            if text:
+                steps.append({"type": "narration", "text": text})
+                since = 0.0
+
+        steps.append(speaker_step(clip))
+        since += clip["end"] - clip["start"]
+        prev = clip
+
+    return steps
+
+
+def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
+                max_total_seconds=MAX_TOTAL_SECONDS):
+    log.info("Building blend: %s", query)
 
     results = search(query, k=500) or []
     if not results:
-      print("❌ No search results.")
-      return []  
-
-    print("\n===== RAW RESULT =====")
-    sample = results[0]
-    print(
-        "episode_id:",
-        repr(sample.get("episode_id"))
-    )
-    print(
-        "episode_title:",
-        repr(sample.get("episode_title"))
-    )
-    print(
-        "podcast_title:",
-        repr(sample.get("podcast_title"))
-    )
-    print(
-        "published:",
-        repr(sample.get("published"))
-    )
-
-
-    selected_pool = []
-    seen = set()
-    source_counts = {}
-
-    rejected_ads = 0
-    rejected_duration = 0
-    rejected_relevance = 0
-    rejected_dedupe = 0
-    rejected_source_limit = 0
-    accepted = 0
-    skipped_missing_audio = 0
-    rejected_overlap = 0
-
-
-    MAX_PER_SOURCE = 4
-
-    for r in results:
-        print("🔥 PROCESSING SEGMENT")
-
-        text = r.get("text", "").strip()
-
-        episode_title = (
-            str(r.get("episode_title") or "")
-            .strip()
-)
-        has_title = bool(episode_title)
-        if not has_title:
-                print(
-                    f"⚠️ Missing title: "
-                    f"{r.get('episode_id')}"
-    )
-
-        r["has_title"] = has_title
-
-        published = (
-            str(r.get("published") or "")
-            .strip()
-        )
-
-        has_published = bool(published)
-
-        if not has_published:
-            print(
-                f"⚠️ Missing published date: "
-                f"{r.get('episode_id')}"
-            )
-            r["has_published"] = has_published
-        start = r.get("start")
-        end = r.get("end")
-        source = r.get("audio_file")
-
-        if not source:
-            print(
-                f"🚫 Missing audio file: "
-                f"{r.get('episode_id')}"
-            )
-            continue
-
-        source = (
-            r.get("podcast_id")
-            or r.get("podcast_title")
-            or "unknown"
-        )
-
-        if start is None or end is None:
-            continue
-
-        duration = end - start
-
-        if not text or duration < 7:
-            rejected_duration += 1
-            print(
-                f"⏱ Duration: {duration:.2f}"
-            )
-            continue
-
-        print("🔥 ABOUT TO SCORE")
-
-        if is_ad(text):
-            print(
-                f"🚫 AD REMOVED: {text[:100]}"
-            )
-            continue
-
-
-    
-        relevance = relevance_score(
-            query,
-            text
-        )
-        r["relevance"] = relevance
-        print(
-            f"\n🎯 Relevance={relevance}"
-            f"Duration={duration:.1f}"
-        )
-        print(
-            text[:120]
-        )
-       
-        if relevance < 30:
-            rejected_relevance += 1
-            print(
-                f"❌ Rejected ({relevance})"
-
-            )
-            continue
-        print(
-            f"✅ Accepted ({relevance})"
-        )
-            
-
-        key = (
-            r.get("episode_id"),
-            round(start),
-            round(end),
-            r.get("episode_title"),
-            text[:100]
-        )
-
-        if key in seen:
-            rejected_dedupe += 1
-            continue
-
-        seen.add(key)
-
-        count = source_counts.get(source, 0)
-
-        if count >= MAX_PER_SOURCE:
-            rejected_source_limit += 1
-            continue
-
-        source_counts[source] = count + 1
-
-
-        def overlaps_existing(candidate, selected, threshold=0.25):
-            candidate_start = candidate.get("start")
-            candidate_end = candidate.get("end")
-            candidate_audio = candidate.get("audio_file")
-
-            if candidate_start is None or candidate_end is None:
-                return False
-            for clip in selected:
-                if clip.get("audio_file") != candidate_audio:
-                    continue
-                overlap = max(
-                    0,
-                    min(candidate_end, clip.get("end"))
-                    - max(candidate_start, clip.get("start"))
-                )
-                shorter = min(
-                    candidate_end - candidate_start,
-                    clip.get("end") - clip.get("start")
-                )
-                if shorter <= 0:
-                    continue
-                overlap_pct = overlap / shorter
-                if overlap_pct >= threshold:
-                    return True
-            return False
-            
-        if overlaps_existing(r, selected_pool):
-                rejected_overlap += 1
-                continue
-
-        accepted += 1
-
-        print(
-            f"✅ ACCEPTED | "
-            f"score={r.get('score')} | "
-            f"relevance={relevance} | "
-            f"source={source}"
-        )
-
-        selected_pool.append(r)
-
-    print("\n===== FILTER STATS =====")
-    print(f"Duration rejected: {rejected_duration}")
-    print(f"Relevance rejected: {rejected_relevance}")
-    print(f"Dedupe rejected: {rejected_dedupe}")
-    print(f"Source limit rejected: {rejected_source_limit}")
-    print(f"Accepted: {accepted}")
-    print(f"Ads rejected: {rejected_ads}")
-    print(f"Overlap rejected: {rejected_overlap}")
-
-    print(f"✅ Retrieved {len(selected_pool)} usable segments")
-    print(f"⚠️ Skipped {skipped_missing_audio} missing audio")
-
-    if not selected_pool:
+        log.error("No search results.")
         return []
 
-    # =========================
-    # ✅ SCORE DIAGNOSTICS
-    # =========================
-
-    scores = [
-        item["relevance"]
-        for item in selected_pool
-        if "relevance" in item
-    ]
-
-    if scores:
-
-        print(f"Min score: {min(scores)}")
-        print(f"Max score: {max(scores)}")
-
-    # =========================
-    # ✅ DISTANCE SORT
-    # =========================
-    #Test
-    #selected_pool = sorted(
-        #selected_pool,
-        #key=lambda x: (
-            #-x["relevance"],
-            #x["score"]
-        #)
-    #)
-
-
-
-    print(
-        f"Highest relevance: "
-        f"{selected_pool[0]['relevance']}"
-    )
-
-    print(
-        f"Lowest relevance: "
-        f"{selected_pool[-1]['relevance']}"
-    )
-
-    # =========================
-    # ✅ TIER 1
-    # Title required
-    # =========================
-
-    preferred = [
-        item
-        for item in selected_pool
-        if item.get("has_title")
-    ]
-
-    fallback = [
-        item
-        for item in selected_pool
-        if not item.get("has_title")
-        and item.get("relevance", 0) >= 45
-    ]
-
-    # ✅ Best clips first
-    preferred = sorted(
-        preferred,
-        key=lambda x: x.get("relevance", 0),
-        reverse=True
-    )
-    fallback = sorted(
-        fallback,
-        key=lambda x: x.get("relevance", 0),
-        reverse=True
-    )
-
-    print(f"Titled clips: {len(preferred)}")
-    print(f"Fallback clips: {len(fallback)}")
-    print(f"Usable pool: {len(selected_pool)}")
-
-
-    selected = preferred[:max_segments]
-
-    total_duration = sum(
-        item["end"] - item["start"]
-        for item in selected
-    )
-
-    print(
-        f"Preferred duration: "
-        f"{round(total_duration, 1)} sec"
-    )
-
-    FIVE_MINUTES = 300
-    fallback_used = False
-
-    if total_duration < FIVE_MINUTES:
-
-        print(
-            "⚠️ Blend under 5 minutes. "
-            "Adding fallback clips."
-        )
-
-        fallback_used = True
-
-        for clip in fallback:
-
-            if len(selected) >= max_segments:
-                break
-
-            selected.append(clip)
-
-            total_duration += (
-                clip["end"] - clip["start"]
-            )
-
-            if total_duration >= FIVE_MINUTES:
-                break
-
-    print(
-        f"Final duration: "
-        f"{round(total_duration, 1)} sec"
-    )
-
-    print("\n===== SELECTED CLIPS =====")
-    for item in selected:
-        print("\n------------------")
-        print(item.get("podcast_title"))
-        print(item.get("text", "")[:300])
-
-    total_duration = 0
-    for item in selected:
-        total_duration += (
-            item["end"] -
-            item["start"]
-        )
-    print(
-            f"Total clip duration:"
-            f" {round(total_duration,1)} sec"
-        )
-
-    blend = []
-
-    # =========================
-    # ✅ INTRO
-    # =========================
-
-    intro = generate_dateline_line(
-        "",
-        query=query,
-        stage="intro"
-    )
-
-    blend.append({
-        "type": "narration",
-        "text": intro
-    })
-
-    # =========================
-    # ✅ FIRST CLIP
-    # =========================
-
-    first = selected[0]
-    print("\n🔍 FIRST CLIP KEYS")
-    print(first.keys())
-
-    print("\n✅ First Selected Clip")
-    print(
-        "Podcast:",
-        first.get("podcast_title")
-    )
-    print(
-        "Episode:",
-        first.get("episode_title")
-    )
-
-    print("\n===== FIRST CLIP DEBUG =====")
-    print("episode_title:", repr(first.get("episode_title")))
-    print("podcast_title:", repr(first.get("podcast_title")))
-    print("published:", repr(first.get("published")))
-    print("episode_id:", repr(first.get("episode_id")))
-    print("keys:", first.keys())
-    print("============================\n")
-
-    blend.append({
-        "type": "speaker",
-
-        "audio_file": first["audio_file"],
-        "start": first["start"],
-        "end": first["end"],
-        "text": first["text"],
-
-        # Metadata
-        "episode_id": first.get("episode_id"),
-        "episode_title": first.get("episode_title"),
-        "episode_description": first.get("episode_description"),
-        "published": first.get("published"),
-
-        "podcast_id": first.get("podcast_id"),
-        "podcast_title": first.get("podcast_title"),
-        "podcast_description": first.get("podcast_description")
-    })
-
-    print("\nFIRST SELECTED CLIP")
-    from pprint import pprint
-    pprint(selected[0])
-
-    # =========================
-    # ✅ REMAINING CLIPS
-    # =========================
-
-    for i in range(1, len(selected)):
-
-        curr = selected[i]
-
-        blend.append({
-            "type": "speaker",
-
-            "audio_file": curr["audio_file"],
-            "start": curr["start"],
-            "end": curr["end"],
-            "text": curr["text"],
-
-            # Metadata
-            "episode_id": curr.get("episode_id"),
-            "episode_title": curr.get("episode_title"),
-            "episode_description": curr.get("episode_description"),
-            "published": curr.get("published"),
-
-            "podcast_id": curr.get("podcast_id"),
-            "podcast_title": curr.get("podcast_title"),
-            "podcast_description": curr.get("podcast_description")
-        })
-
-        
-# =========================
-# ✅ OUTRO
-# =========================
-
-    recent_context = "\n".join([
-        shorten(item["text"], 20)
-        for item in selected[-5:]
-        ])
-    
-    outro = generate_dateline_line(
-        recent_context,
-        query=query,
-        stage="outro"
-    
-    )
-
-    blend.append({
-        "type": "narration",
-        "text": outro
-})
-    contributors = {}
-
-    for clip in selected:
-
-        episode_id = clip.get("episode_id")
-
-        if not episode_id:
-            continue
-        if episode_id not in contributors:
-
-
-            contributors[episode_id] = {
-                "episode_id": episode_id,
-                "episode_title": clip.get("episode_title"),
-                "podcast_title": clip.get("podcast_title"),
-                "published": clip.get("published"),
-            }
-    contributing_episodes = list(
-                contributors.values()
-    )
-    print("\n===== CONTRIBUTING EPISODES =====")
-
-    for ep in contributing_episodes:
-        print(
-            f"{ep.get('podcast_title')} -> "
-            f"{ep.get('episode_title')}"
-        )
-
-        print(
-                f"✅ Built blend with {len(blend)} steps"
-        )
-        return blend
-
-
-# =========================
-# ✅ RENDER AUDIO
-# =========================
-
-def render_blend(blend):
-
-    blend_id = str(uuid.uuid4())
-
-    folder = f"media/blends/{blend_id}"
-
-    os.makedirs(
-        folder,
-        exist_ok=True
-    )
-
-    files_txt = os.path.join(
-        folder,
-        "files.txt"
-    )
-
-    file_list = []
-
-    for i, step in enumerate(blend):
-
-        if step["type"] != "speaker":
-            continue
-
-        url = step["audio_file"]
-
-        if not url:
-            print("\n===================")
-            print("\n⚠️ Missing audio_file")
-            print("===================")
-            print(json.dumps(step, indent=2))
-            continue
-
-
-        url = url.replace(
-            "&amp;amp;",
-            "&amp;"
-        )
-
-        clip_path = os.path.join(
-            folder,
-            f"clip_{i}.mp3"
-        )
-
-        print(f"🎧 Extracting clip {i}")
-
-        subprocess.run([
-            "ffmpeg",
-            "-y",
-            "-ss",
-            str(step["start"]),
-            "-to",
-            str(step["end"]),
-            "-i",
-            url,
-            "-c",
-            "copy",
-            clip_path
-        ])
-
-        file_list.append(clip_path)
-
-    with open(files_txt, "w") as f:
-
-        for file in file_list:
-            filename = os.path.basename(file)
-            f.write(
-                f"file '{filename}'\n"
-                )
-
-    final_output = os.path.join(
-        folder,
-        "final.mp3"
-    )
-
-    subprocess.run([
-        "ffmpeg",
-        "-y",
-        "-f",
-        "concat",
-        "-safe",
-        "0",
-        "-i",
-        files_txt,
-        "-c",
-        "copy",
-        final_output
-    ])
-
-    return final_output
-
-
-# =========================
-# ✅ MAIN RUN
-# =========================
-
-if __name__ == "__main__":
-
-    query = "When Grief Changes Everything"
-
-    blend = build_blend(
-        query,
-        max_segments=50
-        )
-
-    if not blend:
-        print("❌ No blend generated.")
-        exit()
-    print(json.dumps(blend[-1], indent=2))
-    
-                           
-
-    print("\n🎧 Rendering audio...\n")
-
-    output = render_blend(blend)
-
-    print(f"\n✅ FINAL AUDIO FILE: {output}")
-
-
-
-
-
-
+    candidates, stats = prefilter(results)
+    log.info("Search results: %d | candidates: %d | removed: %s",
+             len(results), len(candidates), stats)
+    if not candidates:
+        return []
+
+    concepts = expand_topic(query)
+    scored = score_candidates(query, candidates, concepts, enough=max_segments * 3)
+    log.info("Scored %d clips", len(scored))
+
+    selected, total = select_clips(scored, max_segments, max_total_seconds, min_relevance)
+    if not selected:
+        log.error("No clips were relevant enough.")
+        return []
+
+    shows = {source_of(c) for c in selected}
+    log.info("Selected %d clips from %d shows, %.0f seconds of source audio",
+             len(selected), len(shows), total)
+
+    blend = [{"type": "narration",
+              "text": generate_dateline_line("", query=query, stage="intro")}]
+
+    blend.extend(add_bridges(selected, query))
+
+    recent_context = "\n".join(shorten(c["text"], 20) for c in selected[-5:])
+    blend.append({"type": "narration",
+                  "text": generate_dateline_line(recent_context, query=query, stage="outro")})
+
+    log.info("Built blend with %d steps", len(blend))
+    return blend

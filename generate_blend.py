@@ -1,0 +1,680 @@
+"""
+generate_blend.py  (replaces Test_full_pipeline.py)
+
+Usage, from the project root:
+
+    python generate_blend.py "How does sleep affect memory?"
+    python generate_blend.py "How does sleep affect memory?" --force
+    python generate_blend.py "Some topic" --skip-publish
+    python generate_blend.py --republish media/<blend id>_metadata.json
+
+Needs the PODBLENDZ_API_KEY environment variable to publish.
+"""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import sqlite3
+import sys
+import time
+import uuid
+from contextlib import closing
+from datetime import datetime, timezone
+
+import edge_tts          # TODO: unofficial service; move to Azure Speech for commercial use
+import requests
+from openai import OpenAI
+from pydub import AudioSegment
+
+from podpal.audio.builder import AudioBuilder, ClipRange, AudioOptions
+from podpal.db.database import SessionLocal
+from podpal.db.blend_store import create_blend
+
+from blend_helpers import (
+    BOARDS,
+    base_title,
+    canonical_creator,
+    classify_board,
+    creator_from_path,
+    dedupe_episodes,
+    normalize_query,
+)
+
+log = logging.getLogger("generate_blend")
+
+PUBLISH_URL = os.environ.get("PODBLENDZ_PUBLISH_URL", "https://api.podblendz.com/publish-blend")
+BLENDS_URL = os.environ.get("PODBLENDZ_BLENDS_URL", "https://api.podblendz.com/blends")
+DB_PATH = "podblendz.db"
+AUDIO_BUCKET = os.environ.get("PODBLENDZ_AUDIO_BUCKET", "podblendz-episode-audio")
+VOICE = "en-US-JennyNeural"
+
+LEAD_PADDING_MS = 4000
+TRAIL_PADDING_MS = 12000
+MIN_CLIP_MS = 15000
+MAX_SEGMENTS = 65
+MERGE_GAP_MS = 3000          # clips from one episode join only if this close together
+WARN_MINUTES = 20
+
+_client = None
+
+
+def client():
+    global _client
+    if _client is None:
+        _client = OpenAI()
+    return _client
+
+
+def chat(prompt):
+    response = client().chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return (response.choices[0].message.content or "").strip()
+
+
+# ---------------------------------------------------------------------------
+# Audio pieces
+# ---------------------------------------------------------------------------
+
+async def _tts_to_file(text, path):
+    await edge_tts.Communicate(text=text, voice=VOICE).save(path)
+
+
+TTS_STATS = {"ok": 0, "failed": 0}
+
+
+def generate_tts(text, path):
+    try:
+        asyncio.run(_tts_to_file(text, path))
+        TTS_STATS["ok"] += 1
+        return path
+    except Exception as exc:
+        TTS_STATS["failed"] += 1
+        # one short line per failure; the full trace only with -v
+        log.warning("Narration could not be recorded (%s: %s)", type(exc).__name__, str(exc)[:120])
+        log.debug("TTS failure detail", exc_info=True)
+        return None
+
+
+def create_silence(duration_ms, path):
+    AudioSegment.silent(duration=duration_ms).export(path, format="mp3")
+    return path
+
+
+def media_path(suffix):
+    return f"media/{uuid.uuid4()}_{suffix}.mp3"
+
+
+# ---------------------------------------------------------------------------
+# Narration text
+# ---------------------------------------------------------------------------
+
+def generate_intro(query):
+    try:
+        return chat(f"""
+You are the host of PodBlendz.
+
+Create a natural podcast intro.
+
+Topic: {query}
+
+Say:
+- From PodBlendz...
+- what this episode covers
+- why it matters
+
+Max 18 words.
+""")
+    except Exception:
+        return f"From PodBlendz, this episode explores {query}. Enjoy."
+
+
+SHOW_NAMES = {
+    "huberman_lab": "Huberman Lab",
+    "lex_fridman": "Lex Fridman",
+    "lex_fridman_podcast": "Lex Fridman",
+    "hidden_brain": "Hidden Brain",
+    "ted_talks_daily": "TED Talks Daily",
+    "diary_of_a_ceo": "The Diary of a CEO",
+    "science_vs": "Science Vs",
+    "short_wave": "NPR Short Wave",
+    "dna_today": "DNA Today",
+    "ologies": "Ologies",
+}
+
+
+def pretty_show(slug):
+    return SHOW_NAMES.get(slug) or str(slug).replace("_", " ").title()
+
+
+def shows_in_order(blend):
+    """Contributing shows, in the order they first speak."""
+    ordered = []
+    for step in blend:
+        if step.get("type") != "speaker":
+            continue
+        slug = canonical_creator(step.get("podcast_title")) or creator_from_path(step.get("audio_file"))
+        if slug and slug not in ordered:
+            ordered.append(slug)
+    return ordered
+
+
+def roster_line(slugs):
+    """'You'll hear from A, B and C.' Built from real names, never invented."""
+    names = [pretty_show(s) for s in slugs]
+    if not names:
+        return ""
+    if len(names) == 1:
+        return f"You'll hear from {names[0]}."
+    return "You'll hear from " + ", ".join(names[:-1]) + f" and {names[-1]}."
+
+
+def show_name_for(source_path):
+    parts = str(source_path).replace("\\", "/").split("/")
+    if len(parts) > 2:
+        return pretty_show(canonical_creator(parts[-2]))
+    return "this podcast"
+
+
+def generate_source_narration(source_path, text, query):
+    show_name = show_name_for(source_path)
+    try:
+        return chat(f"""
+You are a professional podcast narrator introducing a podcast clip.
+
+Topic: {query}
+Podcast: {show_name}
+
+Clip:
+"{text}"
+
+Write ONE sentence.
+Mention the podcast name.
+Summarize ONLY ideas clearly present in the clip.
+Do NOT infer facts. Do not mention things not explicitly discussed.
+The listener should understand what they are about to hear.
+Max 15 words.
+""")
+    except Exception:
+        return f"From {show_name}, this next perspective adds insight."
+
+
+def pick_board_with_llm(query):
+    """Used only when no keyword rule matched."""
+    try:
+        answer = chat(
+            "Pick the single best board for this podcast topic.\n"
+            f"Boards: {', '.join(BOARDS)}\n"
+            f"Topic: {query}\n"
+            "Reply with the board name only."
+        ).strip().strip(".")
+        for board in BOARDS:
+            if answer.lower() == board.lower():
+                return board
+    except Exception:
+        log.exception("Board lookup failed")
+    return None
+
+
+def choose_board(query):
+    board = classify_board(query) or pick_board_with_llm(query)
+    if not board:
+        log.warning("Could not pick a board for %r; saving as Uncategorized", query)
+        return "Uncategorized"
+    return board
+
+
+# ---------------------------------------------------------------------------
+# Timeline
+# ---------------------------------------------------------------------------
+
+def build_timeline(blend, query, dedupe=False):
+    """Returns (clips, number_of_real_speaker_clips)."""
+    os.makedirs("media", exist_ok=True)
+
+    clips = []
+    state = {"group": None, "speaker_clips": 0}
+    seen_texts = set()          # per blend (the old global one leaked between runs)
+    introduced = set()
+    last_audio = None
+
+    def flush():
+        group = state["group"]
+        if group:
+            clips.append(ClipRange(**group))
+            state["speaker_clips"] += 1
+            state["group"] = None
+
+    def add_audio(path, ms=60000):
+        clips.append(ClipRange(path, 0, ms))
+
+    def add_silence(ms):
+        clips.append(ClipRange(create_silence(ms, media_path("silence")), 0, ms))
+
+    # Opening: what the episode is about and why it matters, then who you will hear from
+    opening = (generate_intro(query).strip() + " " + roster_line(shows_in_order(blend))).strip()
+    log.info("Opening: %s", opening)
+    intro_audio = generate_tts(opening, media_path("intro"))
+    if intro_audio:
+        add_audio(intro_audio)
+    else:
+        log.warning("The opening narration could not be recorded, so this blend has no introduction.")
+    add_silence(700)
+
+    for step in blend:
+        if len(clips) > MAX_SEGMENTS:
+            break
+
+        kind = step.get("type")
+
+        if kind == "narration":
+            flush()
+            text = step.get("text")
+            if not text:
+                continue
+            tts = generate_tts(text, media_path("narration"))
+            if tts:
+                add_audio(tts)
+                add_silence(500)
+            last_audio = None
+
+        elif kind == "speaker":
+            text = step.get("text")
+            audio_file = step.get("audio_file")
+            start, end = step.get("start"), step.get("end")
+            if not text or not audio_file or start is None or end is None:
+                continue
+            # The signed URL changes every time it is generated, so identify the
+            # episode by its stable source_file when there is one.
+            source_key = step.get("source_file") or audio_file
+
+            if dedupe:
+                key = hashlib.md5(" ".join(text.lower().split()).encode()).hexdigest()
+                if key in seen_texts:
+                    continue
+                seen_texts.add(key)
+
+            if last_audio != source_key and source_key not in introduced:
+                flush()
+                introduced.add(source_key)
+                intro = generate_source_narration(audio_file, text, query)
+                log.info("Source intro (%s): %s", show_name_for(audio_file), intro)
+                tts = generate_tts(intro, media_path("source"))
+                if tts:
+                    add_audio(tts)
+                    add_silence(400)
+
+            start_ms = max(0, int(start * 1000) - LEAD_PADDING_MS)
+            end_ms = int(end * 1000) + TRAIL_PADDING_MS
+            if end_ms - start_ms < MIN_CLIP_MS:
+                end_ms += MIN_CLIP_MS
+
+            # Join with the previous clip only when they touch or overlap.  The old
+            # rule stretched the first clip's end to the later clip's end, so two
+            # clips minutes (or hours) apart in one episode became one huge clip.
+            group = state["group"]
+            touching = (
+                group is not None
+                and last_audio == source_key
+                and start_ms <= group["end_ms"] + MERGE_GAP_MS
+                and end_ms >= group["start_ms"] - MERGE_GAP_MS
+            )
+            if touching and group is not None:
+                group["start_ms"] = min(group["start_ms"], start_ms)
+                group["end_ms"] = max(group["end_ms"], end_ms)
+            else:
+                flush()
+                state["group"] = {
+                    "clip_id": audio_file,
+                    "start_ms": start_ms,
+                    "end_ms": end_ms,
+                }
+            last_audio = source_key
+
+        elif kind == "pause":
+            add_silence(int(step.get("duration", 0.5) * 1000))
+
+    flush()
+    return clips, state["speaker_clips"]
+
+
+# ---------------------------------------------------------------------------
+# Metadata
+# ---------------------------------------------------------------------------
+
+def episode_title_from_db(cur, episode_id):
+    try:
+        row = cur.execute("SELECT title FROM episodes WHERE id = ?", (episode_id,)).fetchone()
+    except sqlite3.Error:
+        return None
+    if not row or not row[0] or row[0] == episode_id:
+        return None
+    return row[0]
+
+
+def collect_sources(blend):
+    creators, episodes, episode_objects = set(), set(), []
+
+    with closing(sqlite3.connect(DB_PATH)) as conn:
+        cur = conn.cursor()
+        for step in blend:
+            if step.get("type") != "speaker":
+                continue
+
+            slug = canonical_creator(step.get("podcast_title")) or creator_from_path(step.get("audio_file"))
+            if slug:
+                creators.add(slug)
+
+            episode_id = step.get("episode_id") or ""
+            title = step.get("episode_title")
+            if (not title or title == episode_id) and episode_id:
+                title = episode_title_from_db(cur, episode_id)
+
+            if title:
+                episodes.add(title)
+                episode_objects.append({
+                    "episode_id": episode_id,
+                    "episode_title": title,
+                    "podcast_title": slug,
+                    "published": step.get("published", ""),
+                })
+
+    return sorted(creators), sorted(episodes), dedupe_episodes(episode_objects)
+
+
+def load_confidence_module():
+    for name in ("podpal.confidence", "backend.confidence", "confidence"):
+        try:
+            return __import__(name, fromlist=["calculate_confidence"])
+        except ImportError as exc:
+            log.debug("confidence module %s not usable: %s", name, exc)
+            continue
+    return None
+
+
+def compute_confidence(blend, creators, board):
+    module = load_confidence_module()
+    if module is None:
+        log.warning("confidence.py not found; saving confidence as Pending")
+        return {"score": 0, "label": "Pending", "corroboration_count": 0}
+
+    podcast_count = len(creators)
+    segment_count = sum(1 for s in blend if s.get("type") == "speaker")
+    domain = module.domain_for_board(board)
+    result = module.calculate_confidence([], podcast_count, segment_count, 0, domain)
+    meta = module.confidence_metadata(result, podcast_count, segment_count, 0, domain)
+
+    # With no outside sources checked, podcasts + clips alone top out at 0.45,
+    # which is below "Emerging" (0.50).  Calling every blend "Unverified" would
+    # be misleading, so it stays "Pending" until source matching is added
+    # (or the Emerging threshold in confidence.py is lowered on purpose).
+    if meta.get("label") == module.UNVERIFIED:
+        meta["label"] = "Pending"
+    return meta
+
+
+def distinct_creators(blend):
+    found = {
+        canonical_creator(s.get("podcast_title")) or creator_from_path(s.get("audio_file"))
+        for s in blend if s.get("type") == "speaker"
+    }
+    found.discard(None)
+    return found
+
+
+def clean_query(text):
+    if not text:
+        return ""
+    text = text.strip()
+    for old, new in {"Methaylation": "Methylation", "gen silencing": "Gene Silencing"}.items():
+        text = text.replace(old, new)
+    return text.rstrip(".")
+
+
+def build_metadata(blend_id, query, blend, output_path, duration, speaker_clips):
+    creators, episodes, episode_objects = collect_sources(blend)
+    board = choose_board(query)
+    log.info("Board: %s | creators: %s | episodes: %d", board, creators, len(episodes))
+
+    return {
+        "id": blend_id,
+        "title": f"{query}: Shared Perspectives",
+        "summary": f"A PodBlendz conversation about {query}.",
+        "description": f"Generated blend exploring {query}.",
+        "board": board,
+        "query": query,
+        # forward slashes: the old backslash paths meant nothing on the Linux server
+        "audio_file": str(output_path).replace("\\", "/"),
+        "image": "default.jpg",
+        "duration_ms": duration,
+        "clip_count": speaker_clips,
+        "creators": creators,
+        "episodes": episodes,
+        "podcasts": [],
+        "episode_objects": episode_objects,
+        "topics": [query],
+        "confidence": compute_confidence(blend, creators, board),
+        "created_at": datetime.now(timezone.utc),
+    }
+
+
+def json_safe(metadata):
+    def default(obj):
+        if isinstance(obj, datetime):
+            return obj.isoformat()
+        raise TypeError(f"Type {type(obj)} not serializable")
+    return json.loads(json.dumps(metadata, default=default))
+
+
+# ---------------------------------------------------------------------------
+# Duplicates, publishing, saving
+# ---------------------------------------------------------------------------
+
+def find_existing(query):
+    """Look the topic up on the live site so a re-run doesn't create a twin."""
+    want = normalize_query(query)
+    try:
+        response = requests.get(BLENDS_URL, timeout=20)
+        response.raise_for_status()
+        for blend in response.json():
+            if normalize_query(base_title(blend.get("title", ""))) == want:
+                return blend
+    except Exception as exc:
+        log.warning("Could not check for existing blends (%s); continuing", exc)
+    return None
+
+
+def upload_audio(blend_id, local_path):
+    """Put final.mp3 where the players look for it: blends/<id>/final.mp3.
+    Done BEFORE the blend is published, so the site never lists a blend with no audio."""
+    if not local_path or not os.path.exists(local_path):
+        log.error("Audio file not found: %s", local_path)
+        return False
+    try:
+        import boto3
+        boto3.client("s3").upload_file(
+            local_path, AUDIO_BUCKET, f"blends/{blend_id}/final.mp3",
+            ExtraArgs={"ContentType": "audio/mpeg"},
+        )
+        log.info("Uploaded audio to s3://%s/blends/%s/final.mp3", AUDIO_BUCKET, blend_id)
+        return True
+    except Exception as exc:
+        log.error("Audio upload failed (%s: %s)", type(exc).__name__, str(exc)[:200])
+        return False
+
+
+def api_key():
+    key = os.environ.get("PODBLENDZ_API_KEY", "").strip()
+    if not key or key == "change-me":
+        return None
+    return key
+
+
+def publish(payload, key, retries=3):
+    for attempt in range(1, retries + 1):
+        try:
+            response = requests.post(
+                PUBLISH_URL, headers={"x-api-key": key}, json=payload, timeout=60
+            )
+        except requests.RequestException as exc:
+            log.warning("Publish attempt %d failed: %s", attempt, exc)
+        else:
+            if response.ok:
+                log.info("Published (%s)", response.status_code)
+                return True
+            log.error("Publish rejected: %s %s", response.status_code, response.text[:300])
+            if response.status_code < 500:
+                return False        # retrying a 4xx won't change the answer
+        time.sleep(2 ** attempt)
+    return False
+
+
+def save_local(metadata):
+    data = dict(metadata)
+    if isinstance(data.get("created_at"), str):
+        data["created_at"] = datetime.fromisoformat(data["created_at"])
+    db = SessionLocal()
+    try:
+        create_blend(db, data)
+    finally:
+        db.close()
+
+
+def metadata_path(blend_id):
+    return f"media/{blend_id}_metadata.json"
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def parse_args(argv):
+    p = argparse.ArgumentParser(description="Generate and publish a PodBlendz blend")
+    p.add_argument("query", nargs="?", help="the question or topic")
+    p.add_argument("--force", action="store_true", help="make it even if the topic already exists")
+    p.add_argument("--skip-publish", action="store_true", help="build and save locally only")
+    p.add_argument("--dedupe", action="store_true", help="drop repeated clip text")
+    p.add_argument("--min-creators", type=int, default=3,
+                   help="refuse blends with fewer distinct shows (default 3)")
+    p.add_argument("--allow-no-narration", action="store_true",
+                   help="build even if the narration voice is not working")
+    p.add_argument("--allow-thin", action="store_true",
+                   help="build it even if it has fewer shows than --min-creators")
+    p.add_argument("--republish", metavar="JSON", help="re-send a saved metadata file")
+    p.add_argument("-v", "--verbose", action="store_true")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO,
+        format="%(levelname)s %(message)s",
+    )
+
+    if args.republish:
+        key = api_key()
+        if not key:
+            log.error("Set PODBLENDZ_API_KEY to a real key first.")
+            return 1
+        with open(args.republish, encoding="utf-8") as f:
+            payload = json.load(f)
+        local_audio = os.path.join("media", "blends", str(payload.get("id")), "final.mp3")
+        if os.path.exists(local_audio) and not upload_audio(payload.get("id"), local_audio):
+            return 6
+        if not publish(payload, key):
+            return 2
+        save_local(payload)
+        log.info("Republished and saved: %s", payload.get("id"))
+        return 0
+
+    if not args.query:
+        log.error('Give a topic, e.g.  python generate_blend.py "How does sleep affect memory?"')
+        return 1
+
+    query = clean_query(args.query)
+
+    key = None
+    if not args.skip_publish:
+        key = api_key()
+        if not key:
+            log.error("PODBLENDZ_API_KEY is missing (or still 'change-me'). "
+                      "Set it, or use --skip-publish.")
+            return 1
+
+    if not args.force:
+        existing = find_existing(query)
+        if existing:
+            log.error("Already published: %s (%s). Use --force to make another.",
+                      existing.get("title"), existing.get("id"))
+            return 3
+
+    log.info("Building a blend for: %s", query)
+    from scripts.build_blend import build_blend   # loads the search index, so only when building
+    blend = build_blend(query)
+    if not blend:
+        log.error("No blend generated.")
+        return 1
+    log.info("Blend steps: %d", len(blend))
+
+    # A "shared perspectives" blend needs more than one voice.
+    shows = distinct_creators(blend)
+    log.info("Shows in this blend (%d): %s", len(shows), ", ".join(sorted(str(x) for x in shows if x)))
+    if len(shows) < args.min_creators and not args.allow_thin:
+        log.error("Only %d show(s) found, fewer than --min-creators %d. "
+                  "Nothing was built or published. Use --allow-thin to override.",
+                  len(shows), args.min_creators)
+        return 4
+
+    blend_id = str(uuid.uuid4())
+    clips, speaker_clips = build_timeline(blend, query, dedupe=args.dedupe)
+    log.info("Timeline segments: %d (speaker clips: %d)", len(clips), speaker_clips)
+    log.info("Narration lines recorded: %d, failed: %d", TTS_STATS["ok"], TTS_STATS["failed"])
+
+    if TTS_STATS["ok"] == 0 and not args.allow_no_narration:
+        log.error("None of the narration could be recorded, so this blend would have no "
+                  "introduction, no clip introductions and no conclusion. Nothing was built "
+                  "or published. Fix the voice service, or use --allow-no-narration to override.")
+        return 5
+
+    output_path, duration = AudioBuilder().build(
+        blend_id=blend_id, clips=clips, options=AudioOptions()
+    )
+    log.info("Audio: %s (exists: %s)", output_path, os.path.exists(output_path))
+    if duration > WARN_MINUTES * 60000:
+        log.warning("This blend is %.1f minutes long (over %d). Check the clips.",
+                    duration / 60000, WARN_MINUTES)
+
+    metadata = build_metadata(blend_id, query, blend, output_path, duration, speaker_clips)
+    payload = json_safe(metadata)
+
+    with open(metadata_path(blend_id), "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+
+    if args.skip_publish:
+        save_local(metadata)
+        log.info("Saved locally only. Metadata: %s", metadata_path(blend_id))
+    elif not upload_audio(blend_id, output_path):
+        log.error("Nothing was published, because the audio did not reach S3.\n"
+                  "Fix the upload (check your AWS settings), then run:\n"
+                  "  python generate_blend.py --republish %s", metadata_path(blend_id))
+        return 6
+    elif publish(payload, key):
+        save_local(metadata)
+        log.info("Published and saved: %s", blend_id)
+    else:
+        log.error("Publish FAILED. Nothing was saved locally.\n"
+                  "Retry without rebuilding the audio:\n"
+                  "  python generate_blend.py --republish %s", metadata_path(blend_id))
+        return 2
+
+    log.info("Done. %s | %.1f seconds | %s", payload["title"], duration / 1000, payload["board"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
