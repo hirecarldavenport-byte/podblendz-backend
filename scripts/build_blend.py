@@ -48,7 +48,58 @@ SIMILAR_TEXT = 0.5          # clips whose wording overlaps this much count as re
 SCORE_WORKERS = 8
 SCORE_BATCH = 24
 
+EXCLUDE_FILE = "excluded_shows.txt"   # one show per line; they are never used in a blend
+
 _client = None
+
+
+def load_excluded(path=EXCLUDE_FILE):
+    """Shows that must not appear in any blend (a creator who left, a prospect's
+    sample, a rights problem).  Read fresh on every build, so editing the file
+    takes effect on the next run.  Lines starting with # are notes."""
+    out = set()
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                slug = canonical_creator(line)
+                if slug:
+                    out.add(slug)
+    except FileNotFoundError:
+        pass
+    return out
+
+
+_FILLER = {"with", "the", "a", "of", "podcast", "show", "and"}
+
+
+def _tokens(slug):
+    return {t for t in (slug or "").split("_") if t and t not in _FILLER}
+
+
+def is_excluded(clip, excluded):
+    """True when the clip's show is on the exclusion list.  The same show shows up
+    under several spellings ('Not My Best Moment with KevOnStage' and
+    'kevonstage_not_my_best_moment'), so each of the clip's names is compared by
+    its words, not its exact slug."""
+    if not excluded:
+        return False
+    names = {
+        canonical_creator(clip.get("podcast_id")),
+        canonical_creator(clip.get("podcast_title")),
+        creator_from_path(clip.get("audio_file")),
+        creator_from_path(clip.get("source_file")),
+    }
+    names.discard(None)
+    for ex in excluded:
+        want = _tokens(ex)
+        if not want:
+            continue
+        for name in names:
+            have = _tokens(name)
+            if name == ex or have == want or want <= have:
+                return True
+    return False
 
 
 def client():
@@ -471,6 +522,16 @@ def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
     if not results:
         log.error("No search results.")
         return []
+
+    excluded = load_excluded()
+    if excluded:
+        before = len(results)
+        results = [r for r in results if not is_excluded(r, excluded)]
+        log.info("Excluded shows %s: removed %d of %d search results",
+                 sorted(excluded), before - len(results), before)
+        if not results:
+            log.error("Every search result came from an excluded show.")
+            return []
 
     candidates, stats = prefilter(results)
     log.info("Search results: %d | candidates: %d | removed: %s",
