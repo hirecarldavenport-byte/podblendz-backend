@@ -70,6 +70,7 @@ from blend_helpers import canonical_creator, creator_from_path
 log = logging.getLogger("claim_check")
 
 MODEL = "gpt-4o-mini"
+VERIFY_MODEL = "gpt-4o"      # a stronger model double-checks every match before it counts
 MAX_CLAIMS = 8
 MAX_CLIP_CHARS = 1200
 OTHER_CLIP_CHARS = 500
@@ -90,6 +91,7 @@ MIN_CHECKED_FOR_TOP = 3          # need this many checked statements to earn "Co
 ONE_PAPER_FACTOR = 0.85          # a statement backed by a single paper earns a little less
 CAP_ONE_SUPPORTED = 0.60         # blend score cap when only 1 statement has real research behind it
 CAP_TWO_SUPPORTED = 0.75         # ... and when only 2 do
+NO_SCORE_LABEL = "Perspectives"  # used when too few statements are testable to give a fair score
 SKIP_KINDS = {"opinion", "personal_story", "advice", "general_remark"}
 
 STATUS_TEXT = {
@@ -108,13 +110,13 @@ STATUS_TEXT = {
 _client = None
 
 
-def _chat_json(system, user):
+def _chat_json(system, user, model=None):
     global _client
     if _client is None:
         from openai import OpenAI
         _client = OpenAI()
     response = _client.chat.completions.create(
-        model=MODEL,
+        model=model or MODEL,
         temperature=0,
         response_format={"type": "json_object"},
         messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
@@ -153,6 +155,7 @@ def extract_claims(clips, query):
         "You find checkable factual statements in podcast transcript clips. "
         "A checkable statement is a SPECIFIC factual assertion that a scientific study could confirm or refute: "
         "a research finding, a statistic, or a cause-and-effect claim about health, the brain, behavior or society. "
+        "Also SKIP statements that only define a social idea or value (for example what 'embracing neurodiversity' means) or that restate common sense. "
         "SKIP: personal stories and anecdotes (one person's experience), opinions, advice, general remarks "
         "(for example 'empathy is important', 'communication takes effort'), jokes, and anything vague. "
         "Never make a statement broader than what the speaker said: if the speaker describes their own experience, "
@@ -306,6 +309,35 @@ def judge(claim, clips, papers):
     return clip_results, paper_results
 
 
+def verify(claim, clip_results, paper_results):
+    """Second opinion from a stronger model.  Each match is shown ONLY the quoted words
+    and must prove it states the same thing.  Anything that fails is dropped."""
+    items = []
+    for c in clip_results:
+        items.append({"id": f"c{c['clip']}", "relation": c["relation"], "text": c.get("evidence", "")})
+    for p in paper_results:
+        items.append({"id": f"p{p['pmid']}", "relation": p["relation"], "text": p.get("evidence", "")})
+    if not items:
+        return clip_results, paper_results
+    system = (
+        "You are a skeptical reviewer. For each item you get a STATEMENT and a short quoted text. "
+        "Answer true ONLY if a reader who knew nothing else would accept, from that quoted text alone, that it "
+        "SUPPORTS the statement (relation=supports) or CONFLICTS with it (relation=contradicts). "
+        "Answer false if the text just shares the topic, is a general remark, is an example of a different point, "
+        "is about a different group or setting, or only loosely resembles the statement. "
+        "Return JSON: {\"items\": [{\"id\": \"<id>\", \"holds\": true|false}]}."
+    )
+    listing = "\n".join(f"- id {i['id']} | relation: {i['relation']} | text: \"{i['text']}\"" for i in items)
+    try:
+        data = _chat_json(system, f"STATEMENT:\n{claim['claim']}\n\nITEMS:\n{listing}", model=VERIFY_MODEL)
+    except Exception as exc:
+        log.warning("Verification failed (%s); keeping nothing unverified.", exc)
+        return [], []
+    ok = {str(i.get("id")) for i in (data.get("items") or []) if i.get("holds") is True}
+    return ([c for c in clip_results if f"c{c['clip']}" in ok],
+            [p for p in paper_results if f"p{p['pmid']}" in ok])
+
+
 def check_one(claim, clips):
     entry = dict(claim)
     entry.update({"papers": [], "other_shows": [], "status": "unchecked", "note": "", "pubmed_ok": False})
@@ -322,6 +354,7 @@ def check_one(claim, clips):
 
     try:
         clip_results, paper_results = judge(claim, clips, papers)
+        clip_results, paper_results = verify(claim, clip_results, paper_results)
     except Exception as exc:
         log.warning("Judging failed for %r: %s", claim["claim"][:60], exc)
         entry["note"] = (entry["note"] + " " if entry["note"] else "") + f"Judging failed: {exc.__class__.__name__}"
@@ -413,6 +446,8 @@ def claim_score(claims):
         label = "Emerging"
     else:
         label = "Unverified"
+    if label in ("Emerging", "Unverified") and supported_n < 2 and research_conflicts == 0 and disputed == 0:
+        label = NO_SCORE_LABEL
     return {"score": score, "label": label, "checked": checked, "supported": supported_n,
             "research_conflicts": research_conflicts, "disputed": disputed}
 
@@ -426,6 +461,9 @@ def explain(result, claims):
         text += f"; {k} conflict{'s' if k == 1 else ''} with research"
     elif result["disputed"]:
         text += f"; {result['disputed']} disputed by another show"
+    if result.get("label") == NO_SCORE_LABEL:
+        return ("Mostly personal experience and general remarks. Fewer than 2 testable statements have published "
+                "research behind them, so no fact-check score is given.")
     if result.get("supported", 0) < 3:
         text += "; score is capped because fewer than 3 statements have research behind them"
     return text + ". Only specific, checkable statements are counted; opinions and personal stories are skipped."
@@ -461,7 +499,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v2: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v3: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -520,7 +558,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v2"
+    meta["score_method"] = "claim-weighted v3"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
