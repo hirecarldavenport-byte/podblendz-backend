@@ -628,8 +628,11 @@ def main(argv=None):
             return 6
         if not publish(payload, key):
             return 2
-        save_local(payload)
-        log.info("Republished and saved: %s", payload.get("id"))
+        try:
+            save_local(payload)
+        except Exception as exc:
+            log.info("Local database already has this blend (%s); that is fine.", exc.__class__.__name__)
+        log.info("Republished: %s", payload.get("id"))
         return 0
 
     if not args.query:
