@@ -6,6 +6,7 @@ Usage, from the project root:
     python generate_blend.py "How does sleep affect memory?"
     python generate_blend.py "How does sleep affect memory?" --force
     python generate_blend.py "Some topic" --skip-publish
+    python generate_blend.py "Some topic" --check-claims   (checks statements, saves a report)
     python generate_blend.py --republish media/<blend id>_metadata.json
 
 Needs the PODBLENDZ_API_KEY environment variable to publish.
@@ -346,6 +347,30 @@ def build_timeline(blend, query, dedupe=False):
 # Metadata
 # ---------------------------------------------------------------------------
 
+TRUTH_CSV = os.environ.get("PODBLENDZ_EPISODES_CSV", "episodes_truth.csv")
+_truth = None
+
+
+def episode_from_truth(episode_id):
+    """Title and publish date from episodes_truth.csv (the database stores the
+    episode id in the title column for most episodes).  Loaded once."""
+    global _truth
+    if _truth is None:
+        _truth = {}
+        try:
+            import csv
+            with open(TRUTH_CSV, encoding="utf-8", newline="") as f:
+                for row in csv.DictReader(f):
+                    title = (row.get("title") or "").strip()
+                    if title:
+                        _truth[row.get("episode_hash")] = {
+                            "title": title, "published": (row.get("published") or "").strip()}
+            log.info("Episode titles loaded from %s: %d", TRUTH_CSV, len(_truth))
+        except Exception as exc:
+            log.warning("Could not read %s (%s); episode titles may be missing", TRUTH_CSV, exc)
+    return _truth.get(episode_id)
+
+
 def episode_title_from_db(cur, episode_id):
     try:
         row = cur.execute("SELECT title FROM episodes WHERE id = ?", (episode_id,)).fetchone()
@@ -358,6 +383,7 @@ def episode_title_from_db(cur, episode_id):
 
 def collect_sources(blend):
     creators, episodes, episode_objects = set(), set(), []
+    missing_titles = set()
 
     with closing(sqlite3.connect(DB_PATH)) as conn:
         cur = conn.cursor()
@@ -371,8 +397,14 @@ def collect_sources(blend):
 
             episode_id = step.get("episode_id") or ""
             title = step.get("episode_title")
+            published = step.get("published") or ""
             if (not title or title == episode_id) and episode_id:
                 title = episode_title_from_db(cur, episode_id)
+            if (not title or title == episode_id) and episode_id:
+                known = episode_from_truth(episode_id)
+                if known:
+                    title = known["title"]
+                    published = published or known["published"]
 
             if title:
                 episodes.add(title)
@@ -380,8 +412,13 @@ def collect_sources(blend):
                     "episode_id": episode_id,
                     "episode_title": title,
                     "podcast_title": slug,
-                    "published": step.get("published", ""),
+                    "published": published,
                 })
+            else:
+                missing_titles.add(episode_id)
+
+        if missing_titles:
+            log.info("%d episode(s) in this blend have no title on record", len(missing_titles))
 
     return sorted(creators), sorted(episodes), dedupe_episodes(episode_objects)
 
@@ -435,9 +472,9 @@ def clean_query(text):
     return text.rstrip(".")
 
 
-def build_metadata(blend_id, query, blend, output_path, duration, speaker_clips):
+def build_metadata(blend_id, query, blend, output_path, duration, speaker_clips, confidence=None, board=None):
     creators, episodes, episode_objects = collect_sources(blend)
-    board = choose_board(query)
+    board = board or choose_board(query)
     log.info("Board: %s | creators: %s | episodes: %d", board, creators, len(episodes))
 
     return {
@@ -457,7 +494,7 @@ def build_metadata(blend_id, query, blend, output_path, duration, speaker_clips)
         "podcasts": [],
         "episode_objects": episode_objects,
         "topics": [query],
-        "confidence": compute_confidence(blend, creators, board),
+        "confidence": confidence if confidence is not None else compute_confidence(blend, creators, board),
         "created_at": datetime.now(timezone.utc),
     }
 
@@ -564,6 +601,9 @@ def parse_args(argv):
                    help="build even if the narration voice is not working")
     p.add_argument("--allow-thin", action="store_true",
                    help="build it even if it has fewer shows than --min-creators")
+    p.add_argument("--check-claims", action="store_true",
+                   help="check the factual statements against PubMed and the other shows, "
+                        "then score the blend (saves a report in media/)")
     p.add_argument("--republish", metavar="JSON", help="re-send a saved metadata file")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
@@ -649,7 +689,25 @@ def main(argv=None):
         log.warning("This blend is %.1f minutes long (over %d). Check the clips.",
                     duration / 60000, WARN_MINUTES)
 
-    metadata = build_metadata(blend_id, query, blend, output_path, duration, speaker_clips)
+    confidence, board = None, None
+    if args.check_claims:
+        try:
+            import claim_check
+            board = choose_board(query)
+            pending = compute_confidence(blend, collect_sources(blend)[0], board)
+            confidence, claim_report = claim_check.check_blend(blend, board, query, pending)
+            report_file = claim_check.save_report(claim_report, blend_id)
+            log.info("Claim check: %s (score %s). Report: %s",
+                     confidence.get("label"), confidence.get("score"), report_file)
+            if claim_report.get("error"):
+                log.warning("Claim check problem: %s", claim_report["error"])
+        except Exception as exc:          # a failed check must never lose the blend
+            log.warning("Claim check failed (%s: %s). The blend keeps its Pending label.",
+                        exc.__class__.__name__, exc)
+            confidence = None
+
+    metadata = build_metadata(blend_id, query, blend, output_path, duration, speaker_clips,
+                              confidence=confidence, board=board)
     payload = json_safe(metadata)
 
     with open(metadata_path(blend_id), "w", encoding="utf-8") as f:

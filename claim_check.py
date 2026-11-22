@@ -1,0 +1,558 @@
+"""
+claim_check.py  -  check the factual statements in a blend, then score it.
+
+Run through generate_blend.py:
+
+    python generate_blend.py "Your question" --check-claims
+
+What it does, in plain terms:
+
+  1. Reads the clips that made it into the blend and picks out up to 8 statements
+     that assert something checkable (a research finding, a statistic, a
+     cause-and-effect claim).  Opinions, stories and jokes are skipped.  Every
+     statement must be a real quote from a clip, so nothing is invented.
+  2. For each statement, looks for published research on PubMed (the US National
+     Library of Medicine) and reads the abstracts it finds.
+  3. Also asks: do the OTHER shows in this blend back the statement up, or
+     disagree with it?
+  4. Marks each statement  Supported  /  Backed by other shows only  /
+     No source found  /  Disputed,  and feeds the results into the confidence
+     score for the whole blend.
+
+How the score is worked out (the "claim score"):
+  Every checked statement earns points for the evidence behind it, and counts
+  more or less depending on what kind of statement it is.
+
+      evidence points                      statement weight
+      research supports it    0.6 - 1.0    cause-and-effect claim   3
+      other shows back it     0.4          statistic                2
+      no source found         0            research finding         2
+      other show disagrees   -0.4          definition               1
+      research conflicts     -1.0
+      research is mixed       0
+
+  Score = sum(weight x points) / sum(weight), kept between 0 and 1.
+  Cause-and-effect claims weigh most because they are the ones that mislead
+  people when wrong.  Statements that could not be checked are left out.
+  The numbers are judgement calls in one place near the top of this file,
+  so you can change them as you review real blends.
+
+What it can NOT do:
+  * It reads abstracts, not full papers.  "Supported" means a published study
+    reports something consistent, not that the statement is proven.
+  * It only searches PubMed, so it suits health, brain and science topics best.
+    Business, AI and economics claims will mostly come back "No source found".
+  * A person should look at every "Disputed" and "No source found" line before
+    anyone relies on the blend.  The report is written to help with that.
+
+It never stops a blend from being built: if anything fails, the blend keeps the
+old "Pending" label and the report says what went wrong.
+
+Cost: one language-model call to pick the statements and one per statement to
+judge it (about 9 small calls), plus up to 2 PubMed lookups per statement.
+Optional: set PODBLENDZ_CONTACT_EMAIL so PubMed can reach you if there is a
+problem (they ask for this).
+"""
+
+import json
+import logging
+import os
+import re
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import requests
+
+from blend_helpers import canonical_creator, creator_from_path
+
+log = logging.getLogger("claim_check")
+
+MODEL = "gpt-4o-mini"
+MAX_CLAIMS = 8
+MAX_CLIP_CHARS = 1200
+OTHER_CLIP_CHARS = 500
+MAX_OTHER_CLIPS = 10
+ABSTRACT_CHARS = 1400
+PUBMED_RESULTS = 5
+MIN_RELEVANCE = 0.6          # a paper must be at least this relevant to count
+EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+CONTACT = os.environ.get("PODBLENDZ_CONTACT_EMAIL", "").strip()
+PAUSE = 0.4                  # PubMed allows 3 requests a second without a key
+
+KIND_WEIGHT = {"causal_claim": 3, "statistic": 2, "research_finding": 2, "definition": 1}
+DEFAULT_KIND = "research_finding"
+POINTS_OTHER_SHOWS = 0.4         # other shows in the blend back it, no study found
+POINTS_OTHER_DISAGREE = -0.4     # another show disagrees, no study either way
+POINTS_RESEARCH_CONFLICT = -1.0  # a study conflicts with it
+MIN_CHECKED_FOR_TOP = 3          # need this many checked statements to earn "Corroborated"
+
+STATUS_TEXT = {
+    "supported": "Supported by published research",
+    "other_shows_only": "Backed by other shows only (no study found)",
+    "no_source": "No source found - check by hand",
+    "disputed": "Disputed - check by hand",
+    "unchecked": "Could not be checked",
+}
+
+
+# ---------------------------------------------------------------------------
+# Language-model helper
+# ---------------------------------------------------------------------------
+
+_client = None
+
+
+def _chat_json(system, user):
+    global _client
+    if _client is None:
+        from openai import OpenAI
+        _client = OpenAI()
+    response = _client.chat.completions.create(
+        model=MODEL,
+        temperature=0,
+        response_format={"type": "json_object"},
+        messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+    )
+    return json.loads(response.choices[0].message.content)
+
+
+# ---------------------------------------------------------------------------
+# Step 1: the clips and the statements in them
+# ---------------------------------------------------------------------------
+
+def pretty(slug):
+    return str(slug or "unknown").replace("_", " ").title()
+
+
+def speaker_clips(blend):
+    out = []
+    for step in blend:
+        if step.get("type") != "speaker":
+            continue
+        text = (step.get("text") or "").strip()
+        if not text:
+            continue
+        show = canonical_creator(step.get("podcast_title")) or creator_from_path(step.get("audio_file")) or "unknown"
+        out.append({"n": len(out) + 1, "show": show, "text": text[:MAX_CLIP_CHARS]})
+    return out
+
+
+def _squash(text):
+    return re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).strip()
+
+
+def extract_claims(clips, query):
+    numbered = "\n\n".join(f"[Clip {c['n']}] ({pretty(c['show'])})\n{c['text']}" for c in clips)
+    system = (
+        "You find checkable factual statements in podcast transcript clips. "
+        "A checkable statement asserts a research finding, a statistic, a definition used in science, "
+        "or a cause-and-effect claim about health, the brain, behavior or society. "
+        "Skip opinions, personal stories, advice, jokes and vague remarks. "
+        "Return JSON: {\"claims\": [{\"clip\": <clip number>, \"claim\": <the statement rewritten as one "
+        "standalone sentence>, \"quote\": <up to 25 words copied EXACTLY from that clip>, "
+        "\"kind\": <one of causal_claim (X causes or prevents Y), statistic (a number or rate), "
+        "research_finding (a study or expert consensus result), definition>, "
+        "\"search\": <3 to 6 plain keywords a medical librarian would search for>}]}. "
+        f"Return at most {MAX_CLAIMS} claims, the most important first. Return an empty list if none qualify."
+    )
+    data = _chat_json(system, f"Topic of the blend: {query}\n\n{numbered}")
+    by_n = {c["n"]: c for c in clips}
+    claims, seen = [], set()
+    for item in (data.get("claims") or []):
+        try:
+            n = int(item.get("clip"))
+        except (TypeError, ValueError):
+            continue
+        clip = by_n.get(n)
+        claim = str(item.get("claim") or "").strip()
+        quote = str(item.get("quote") or "").strip()
+        search = str(item.get("search") or "").strip()[:100]
+        if not clip or not claim or not quote or not search:
+            continue
+        if _squash(quote) not in _squash(clip["text"]):
+            log.info("Dropped a statement whose quote is not in the clip: %s", quote[:60])
+            continue
+        key = _squash(claim)
+        if key in seen:
+            continue
+        seen.add(key)
+        kind = str(item.get("kind") or "").strip()
+        if kind not in KIND_WEIGHT:
+            kind = DEFAULT_KIND
+        claims.append({"clip": n, "show": clip["show"], "claim": claim, "quote": quote,
+                       "kind": kind, "weight": KIND_WEIGHT[kind], "search": search})
+        if len(claims) >= MAX_CLAIMS:
+            break
+    return claims
+
+
+# ---------------------------------------------------------------------------
+# Step 2: PubMed
+# ---------------------------------------------------------------------------
+
+def _params(extra):
+    params = {"tool": "podblendz"}
+    if CONTACT:
+        params["email"] = CONTACT
+    params.update(extra)
+    return params
+
+
+def pubmed_search(term):
+    r = requests.get(f"{EUTILS}/esearch.fcgi", timeout=20, params=_params(
+        {"db": "pubmed", "term": term, "retmax": PUBMED_RESULTS, "retmode": "json", "sort": "relevance"}))
+    r.raise_for_status()
+    ids = (r.json().get("esearchresult") or {}).get("idlist") or []
+    time.sleep(PAUSE)
+    if not ids:
+        return []
+
+    r = requests.get(f"{EUTILS}/efetch.fcgi", timeout=30, params=_params(
+        {"db": "pubmed", "id": ",".join(ids), "retmode": "xml"}))
+    r.raise_for_status()
+    time.sleep(PAUSE)
+
+    papers = []
+    for art in ET.fromstring(r.content).findall(".//PubmedArticle"):
+        pmid = (art.findtext(".//MedlineCitation/PMID") or art.findtext(".//PMID") or "").strip()
+        title_node = art.find(".//ArticleTitle")
+        title = "".join(title_node.itertext()).strip() if title_node is not None else ""
+        abstract = " ".join("".join(t.itertext()).strip() for t in art.findall(".//Abstract/AbstractText")).strip()
+        year = (art.findtext(".//JournalIssue/PubDate/Year") or
+                (art.findtext(".//JournalIssue/PubDate/MedlineDate") or "")[:4]).strip()
+        journal = (art.findtext(".//Journal/Title") or "").strip()
+        if pmid and title and abstract:          # no abstract, nothing to judge
+            papers.append({"pmid": pmid, "title": title, "journal": journal, "year": year,
+                           "abstract": abstract[:ABSTRACT_CHARS],
+                           "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"})
+    return papers
+
+
+# ---------------------------------------------------------------------------
+# Step 3: judge one statement
+# ---------------------------------------------------------------------------
+
+def judge(claim, clips, papers):
+    others = [c for c in clips if c["show"] != claim["show"]][:MAX_OTHER_CLIPS]
+    other_text = "\n\n".join(f"[Clip {c['n']}] ({pretty(c['show'])})\n{c['text'][:OTHER_CLIP_CHARS]}" for c in others) or "(none)"
+    paper_text = "\n\n".join(
+        f"[PMID {p['pmid']}] {p['title']} ({p['journal']}, {p['year']})\n{p['abstract']}" for p in papers) or "(none)"
+
+    system = (
+        "You are a careful fact-checking assistant. Judge ONLY from the texts given, never from memory. "
+        "'supports' means the text states substantially the same finding or claim. If it merely covers the same "
+        "topic, answer 'unrelated' (papers) or 'silent' (clips). 'contradicts' means the text states the opposite "
+        "or a clearly conflicting finding. Be strict. "
+        "Return JSON: {\"other_clips\": [{\"clip\": <number>, \"relation\": \"supports|contradicts|silent\"}], "
+        "\"papers\": [{\"pmid\": \"<id>\", \"relation\": \"supports|contradicts|unrelated\", "
+        "\"relevance\": <0 to 1>}]}."
+    )
+    user = (f"STATEMENT TO CHECK:\n{claim['claim']}\n\nOTHER CLIPS IN THE BLEND:\n{other_text}\n\n"
+            f"PUBLISHED ABSTRACTS:\n{paper_text}")
+    data = _chat_json(system, user)
+
+    valid_clips = {c["n"]: c["show"] for c in others}
+    by_pmid = {p["pmid"]: p for p in papers}
+
+    clip_results = []
+    for item in (data.get("other_clips") or []):
+        try:
+            n = int(item.get("clip"))
+        except (TypeError, ValueError):
+            continue
+        rel = item.get("relation")
+        if n in valid_clips and rel in ("supports", "contradicts"):
+            clip_results.append({"clip": n, "show": valid_clips[n], "relation": rel})
+
+    paper_results = []
+    for item in (data.get("papers") or []):
+        pmid = str(item.get("pmid") or "").strip()
+        rel = item.get("relation")
+        try:
+            relevance = max(0.0, min(1.0, float(item.get("relevance"))))
+        except (TypeError, ValueError):
+            relevance = 0.0
+        paper = by_pmid.get(pmid)
+        if paper and rel in ("supports", "contradicts") and relevance >= MIN_RELEVANCE:
+            paper_results.append({"pmid": pmid, "title": paper["title"], "journal": paper["journal"],
+                                  "year": paper["year"], "url": paper["url"],
+                                  "relation": rel, "relevance": round(relevance, 2)})
+    return clip_results, paper_results
+
+
+def check_one(claim, clips):
+    entry = dict(claim)
+    entry.update({"papers": [], "other_shows": [], "status": "unchecked", "note": "", "pubmed_ok": False})
+    try:
+        papers = pubmed_search(claim["search"])
+    except Exception as exc:                     # network down, PubMed busy...
+        log.warning("PubMed lookup failed for %r: %s", claim["search"], exc)
+        entry["note"] = f"PubMed lookup failed: {exc.__class__.__name__}"
+        papers = []
+        pubmed_failed = True
+    else:
+        pubmed_failed = False
+        entry["pubmed_ok"] = True
+
+    try:
+        clip_results, paper_results = judge(claim, clips, papers)
+    except Exception as exc:
+        log.warning("Judging failed for %r: %s", claim["claim"][:60], exc)
+        entry["note"] = (entry["note"] + " " if entry["note"] else "") + f"Judging failed: {exc.__class__.__name__}"
+        return entry
+
+    entry["papers"] = paper_results
+    entry["other_shows"] = clip_results
+    supports_p = [p for p in paper_results if p["relation"] == "supports"]
+    contra_p = [p for p in paper_results if p["relation"] == "contradicts"]
+    supports_s = [c for c in clip_results if c["relation"] == "supports"]
+    contra_s = [c for c in clip_results if c["relation"] == "contradicts"]
+
+    if contra_p:
+        entry["status"] = "disputed"
+        entry["disputed_by"] = "research"
+        if supports_p:
+            entry["note"] = "Mixed evidence: some studies support it and some conflict."
+    elif supports_p:
+        entry["status"] = "supported"
+        if contra_s:
+            entry["note"] = "Another show in the blend disagrees."
+    elif contra_s:
+        entry["status"] = "disputed"
+        entry["disputed_by"] = "other shows"
+    elif supports_s:
+        entry["status"] = "other_shows_only"
+    elif pubmed_failed:
+        entry["status"] = "unchecked"          # we could not look, so do not say "none found"
+    else:
+        entry["status"] = "no_source"
+        if not papers:
+            entry["note"] = "PubMed returned no papers with an abstract for this search."
+    entry["points"] = claim_points(entry)
+    return entry
+
+
+# ---------------------------------------------------------------------------
+# The claim score
+# ---------------------------------------------------------------------------
+
+def claim_points(entry):
+    """Evidence points for one checked statement, from -1 to 1 (None = left out)."""
+    status = entry.get("status")
+    papers = entry.get("papers") or []
+    support = [p["relevance"] for p in papers if p["relation"] == "supports"]
+    conflict = [p for p in papers if p["relation"] == "contradicts"]
+
+    if status == "unchecked":
+        return None
+    if conflict:
+        return 0.0 if support else POINTS_RESEARCH_CONFLICT
+    if support:
+        return round(max(support), 2)
+    if status == "disputed":
+        return POINTS_OTHER_DISAGREE
+    if status == "other_shows_only":
+        return POINTS_OTHER_SHOWS
+    return 0.0
+
+
+def claim_score(claims):
+    """Weighted score for the whole blend, 0 to 1, and the label it earns."""
+    rows = [c for c in claims if c.get("points") is not None]
+    if not rows:
+        return None
+
+    total_weight = sum(c["weight"] for c in rows)
+    raw = sum(c["weight"] * c["points"] for c in rows) / total_weight
+    score = round(max(0.0, min(raw, 1.0)), 2)
+
+    research_conflicts = sum(1 for c in rows if c.get("disputed_by") == "research")
+    disputed = sum(1 for c in rows if c["status"] == "disputed")
+    checked = len(rows)
+
+    if research_conflicts >= 1 or disputed >= 2:
+        label = "Contested"
+    elif checked >= MIN_CHECKED_FOR_TOP and score >= 0.85 and disputed == 0:
+        label = "Corroborated"
+    elif checked >= 2 and score >= 0.70:
+        label = "Supported"
+    elif score >= 0.50:
+        label = "Emerging"
+    else:
+        label = "Unverified"
+    return {"score": score, "label": label, "checked": checked,
+            "research_conflicts": research_conflicts, "disputed": disputed}
+
+
+def explain(result, claims):
+    n = result["checked"]
+    sup = sum(1 for c in claims if c["status"] == "supported")
+    text = f"{sup} of {n} checked statement{'' if n == 1 else 's'} supported by published research"
+    if result["research_conflicts"]:
+        k = result["research_conflicts"]
+        text += f"; {k} conflict{'s' if k == 1 else ''} with research"
+    elif result["disputed"]:
+        text += f"; {result['disputed']} disputed by another show"
+    return text + ". Weighted by statement type: cause-and-effect claims count most."
+
+
+# ---------------------------------------------------------------------------
+# Step 4: the whole blend
+# ---------------------------------------------------------------------------
+
+@dataclass
+class _Source:                                  # used only if the project's own class is not importable
+    source: str
+    title: str
+    url: str
+    score: float
+
+
+def _load_confidence_module():
+    for name in ("podpal.intelligence.confidence", "podpal.confidence", "backend.confidence", "confidence"):
+        try:
+            return __import__(name, fromlist=["calculate_confidence"])
+        except ImportError:
+            continue
+    return None
+
+
+def check_blend(blend, board, query, pending):
+    """
+    Returns (confidence, report).
+      confidence: the dict that goes into the blend's metadata.
+      report:     everything found, for the saved report files.
+    `pending` is the confidence dict to fall back to if checking cannot be done.
+    """
+    clips = speaker_clips(blend)
+    report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
+              "method": "claim_check v1: statements extracted from clips, checked against PubMed "
+                        "abstracts and the other shows in the blend",
+              "claims": [], "error": None}
+
+    if not clips:
+        report["error"] = "No speaker clips to check."
+        return pending, report
+
+    try:
+        claims = extract_claims(clips, query)
+    except Exception as exc:
+        log.warning("Could not pick out statements: %s", exc)
+        report["error"] = f"Could not pick out statements: {exc.__class__.__name__}: {exc}"
+        return pending, report
+
+    log.info("Checking %d statement(s)...", len(claims))
+    report["claims"] = [check_one(c, clips) for c in claims]
+
+    if report["claims"] and not any(c["pubmed_ok"] for c in report["claims"]):
+        report["error"] = ("PubMed could not be reached, so nothing was checked against research. "
+                           "The blend keeps its Pending label. Check your internet connection and run it again.")
+        return pending, report
+
+    done = [c for c in report["claims"] if c["status"] != "unchecked"]
+    if not done:
+        report["error"] = report["error"] or "No statement could be checked (see notes)."
+        return pending, report
+
+    if not report["claims"]:
+        report["error"] = "No checkable factual statements were found in the clips."
+        return pending, report
+
+    module = _load_confidence_module()
+    if module is None:
+        report["error"] = "confidence.py not found, so no score was calculated."
+        return pending, report
+
+    Source = getattr(module, "SupportingSource", _Source)
+    seen, sources = set(), []
+    for c in report["claims"]:
+        for p in c["papers"]:
+            if p["relation"] == "supports" and p["url"] not in seen:
+                seen.add(p["url"])
+                sources.append(Source(source="PubMed", title=p["title"], url=p["url"], score=p["relevance"]))
+
+    disputed = sum(1 for c in report["claims"] if c["status"] == "disputed")
+    shows = {c["show"] for c in clips}
+    domain = module.domain_for_board(board)
+    result = module.calculate_confidence(sources, len(shows), len(clips), disputed, domain)
+    meta = module.confidence_metadata(result, len(shows), len(clips), disputed, domain)
+
+    graded = claim_score(report["claims"])
+    if graded is None:
+        report["error"] = "No statement could be scored (see notes)."
+        return pending, report
+
+    meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
+    meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
+    meta["label"] = graded["label"]
+    meta["score_method"] = "claim-weighted v1"
+    meta["explanation"] = explain(graded, report["claims"])
+
+    counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
+    meta.update({
+        "claims_found": len(report["claims"]),
+        "claims_checked": graded["checked"],
+        "claims_supported": counts["supported"],
+        "claims_other_shows_only": counts["other_shows_only"],
+        "claims_no_source": counts["no_source"],
+        "claims_disputed": counts["disputed"],
+        "claims_unchecked": counts["unchecked"],
+        "checked_with": ["PubMed abstracts", "other shows in the blend"],
+        "checked_at": report["checked_at"],
+    })
+    report["confidence"] = {k: v for k, v in meta.items() if k != "supporting_sources"}
+    return meta, report
+
+
+# ---------------------------------------------------------------------------
+# Saving the report
+# ---------------------------------------------------------------------------
+
+def report_text(report):
+    lines = [f"CLAIM CHECK: {report.get('query', '')}", f"Checked: {report.get('checked_at', '')}", ""]
+    conf = report.get("confidence")
+    if conf:
+        lines.append(f"Confidence: {conf.get('label')} | claim score {round(float(conf.get('score') or 0) * 100)} / 100")
+        if conf.get("explanation"):
+            lines.append(conf["explanation"])
+        lines.append(f"Statements found: {conf.get('claims_found')} | supported: {conf.get('claims_supported')} | "
+                     f"other shows only: {conf.get('claims_other_shows_only')} | no source: {conf.get('claims_no_source')} | "
+                     f"disputed: {conf.get('claims_disputed')} | not checked: {conf.get('claims_unchecked')}")
+        lines.append("")
+    if report.get("error"):
+        lines += [f"PROBLEM: {report['error']}", ""]
+
+    order = {"disputed": 0, "no_source": 1, "unchecked": 2, "other_shows_only": 3, "supported": 4}
+    for n, c in enumerate(sorted(report.get("claims", []), key=lambda x: order.get(x["status"], 9)), 1):
+        lines.append(f"{n}. [{STATUS_TEXT.get(c['status'], c['status'])}]")
+        lines.append(f"   Statement: {c['claim']}")
+        lines.append(f"   From: {pretty(c['show'])}, clip {c['clip']}")
+        lines.append(f"   They said: \"{c['quote']}\"")
+        if c.get("points") is not None:
+            lines.append(f"   Counts as: {c.get('kind', '').replace('_', ' ')}, weight {c.get('weight')}, "
+                         f"evidence points {c['points']:+.2f}")
+        for p in c["papers"]:
+            verb = "Supports" if p["relation"] == "supports" else "CONFLICTS"
+            lines.append(f"   {verb}: {p['title']} ({p['journal']}, {p['year']}) {p['url']}")
+        for o in c["other_shows"]:
+            verb = "Backed by" if o["relation"] == "supports" else "Disagreed with by"
+            lines.append(f"   {verb}: {pretty(o['show'])}, clip {o['clip']}")
+        if c.get("note"):
+            lines.append(f"   Note: {c['note']}")
+        lines.append("")
+
+    lines.append("Reminder: this compares wording with published abstracts. It is a first pass, "
+                 "not proof. Check every Disputed and No-source line by hand.")
+    return "\n".join(lines)
+
+
+def save_report(report, blend_id, folder="media"):
+    os.makedirs(folder, exist_ok=True)
+    base = os.path.join(folder, f"{blend_id}_claims")
+    with open(base + ".json", "w", encoding="utf-8") as f:
+        json.dump(report, f, indent=2)
+    with open(base + ".txt", "w", encoding="utf-8") as f:
+        f.write(report_text(report))
+    return base + ".txt"
