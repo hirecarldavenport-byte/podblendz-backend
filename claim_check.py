@@ -172,7 +172,7 @@ def extract_claims(clips, query):
     )
     data = _chat_json(system, f"Topic of the blend: {query}\n\n{numbered}")
     by_n = {c["n"]: c for c in clips}
-    claims, seen = [], set()
+    claims, seen, skipped = [], set(), 0
     for item in (data.get("claims") or []):
         try:
             n = int(item.get("clip"))
@@ -194,6 +194,7 @@ def extract_claims(clips, query):
         kind = str(item.get("kind") or "").strip()
         if kind in SKIP_KINDS:
             log.info("Skipped (%s): %s", kind, claim[:60])
+            skipped += 1
             continue
         if kind not in KIND_WEIGHT:
             kind = DEFAULT_KIND
@@ -201,7 +202,43 @@ def extract_claims(clips, query):
                        "kind": kind, "weight": KIND_WEIGHT[kind], "search": search})
         if len(claims) >= MAX_CLAIMS:
             break
-    return claims
+    return tighten_claims(claims), skipped
+
+
+def tighten_claims(claims):
+    """Make each statement say only what its quote says (no extra facts joined on)."""
+    if not claims:
+        return claims
+    system = (
+        "For each item, compare the STATEMENT with the QUOTE. If the statement contains any fact, cause or example "
+        "that the quote does not say, rewrite the statement so it says only what the quote says (keep the quote's "
+        "hedging, such as 'can' or 'is associated with'). If the quote says nothing checkable, set keep to false. "
+        "Return JSON: {\"items\": [{\"id\": <number>, \"statement\": \"<rewritten or original>\", \"keep\": true|false}]}."
+    )
+    listing = "\n".join(f"- id {i} | STATEMENT: {c['claim']} | QUOTE: {c['quote']}" for i, c in enumerate(claims))
+    try:
+        data = _chat_json(system, listing, model=VERIFY_MODEL)
+    except Exception as exc:
+        log.warning("Could not tighten statements (%s); keeping them as written.", exc)
+        return claims
+    out = []
+    by_id = {}
+    for it in (data.get("items") or []):
+        try:
+            by_id[int(it.get("id"))] = it
+        except (TypeError, ValueError):
+            pass
+    for i, c in enumerate(claims):
+        it = by_id.get(i)
+        if it is None:
+            out.append(c)
+        elif it.get("keep") is not False:
+            new = str(it.get("statement") or "").strip()
+            if new and new != c["claim"]:
+                log.info("Narrowed a statement to match its quote: %s", new[:70])
+                c = dict(c, claim=new)
+            out.append(c)
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -288,7 +325,7 @@ def judge(claim, clips, papers):
         if n in valid_clips and rel in ("supports", "contradicts"):
             if not ev or _squash(ev) not in _squash(clip_text[n]):
                 continue                      # no real quote to back the judgement, so ignore it
-            clip_results.append({"clip": n, "show": valid_clips[n], "relation": rel, "evidence": ev})
+            clip_results.append({"clip": n, "show": valid_clips[n], "relation": rel, "evidence": ev, "full": clip_text[n]})
 
     paper_results = []
     for item in (data.get("papers") or []):
@@ -303,7 +340,7 @@ def judge(claim, clips, papers):
         if paper and rel in ("supports", "contradicts") and relevance >= MIN_RELEVANCE:
             if not ev or _squash(ev) not in _squash(paper["abstract"]):
                 continue                      # the quoted words are not in the abstract: do not count it
-            paper_results.append({"evidence": ev, "pmid": pmid, "title": paper["title"], "journal": paper["journal"],
+            paper_results.append({"evidence": ev, "abstract": paper["abstract"], "pmid": pmid, "title": paper["title"], "journal": paper["journal"],
                                   "year": paper["year"], "url": paper["url"],
                                   "relation": rel, "relevance": round(relevance, 2)})
     return clip_results, paper_results
@@ -314,21 +351,26 @@ def verify(claim, clip_results, paper_results):
     and must prove it states the same thing.  Anything that fails is dropped."""
     items = []
     for c in clip_results:
-        items.append({"id": f"c{c['clip']}", "relation": c["relation"], "text": c.get("evidence", "")})
+        items.append({"id": f"c{c['clip']}", "relation": c["relation"], "quote": c.get("evidence", ""),
+                      "full": c.get("full", "")})
     for p in paper_results:
-        items.append({"id": f"p{p['pmid']}", "relation": p["relation"], "text": p.get("evidence", "")})
+        items.append({"id": f"p{p['pmid']}", "relation": p["relation"], "quote": p.get("evidence", ""),
+                      "full": p.get("abstract", "")})
     if not items:
         return clip_results, paper_results
     system = (
-        "You are a skeptical reviewer. For each item you get a STATEMENT and a short quoted text. "
-        "Answer true ONLY if a reader who knew nothing else would accept, from that quoted text alone, that it "
-        "SUPPORTS the statement (relation=supports) or CONFLICTS with it (relation=contradicts). "
-        "Answer false if the statement is stronger or more absolute than the text (for example the statement says 'lose the chance', 'always' or 'dictates' but the text only says 'better' or 'linked'). "
-        "Answer false if the text just shares the topic, is a general remark, is an example of a different point, "
-        "is about a different group or setting, or only loosely resembles the statement. "
+        "You are a fair but careful reviewer. For each item you get a STATEMENT, a quoted passage, and the full text "
+        "it came from. Answer holds=true if the full text reports a finding that supports the statement "
+        "(relation=supports) or conflicts with it (relation=contradicts), at about the strength the statement claims. "
+        "A hedged statement ('is associated with', 'can increase', 'may') is supported by a finding of association. "
+        "Answer holds=false if the text only shares the topic, is about a different group or setting, is background "
+        "or a general remark rather than a finding, or if the statement is clearly stronger than the text "
+        "(the statement says 'causes', 'always' or 'dictates' but the text reports only a link or a modest effect). "
         "Return JSON: {\"items\": [{\"id\": \"<id>\", \"holds\": true|false}]}."
     )
-    listing = "\n".join(f"- id {i['id']} | relation: {i['relation']} | text: \"{i['text']}\"" for i in items)
+    listing = "\n".join(
+        f"- id {i['id']} | relation: {i['relation']} | quote: \"{i['quote']}\" | full text: {i['full'][:ABSTRACT_CHARS]}"
+        for i in items)
     try:
         data = _chat_json(system, f"STATEMENT:\n{claim['claim']}\n\nITEMS:\n{listing}", model=VERIFY_MODEL)
     except Exception as exc:
@@ -356,6 +398,10 @@ def check_one(claim, clips):
     try:
         clip_results, paper_results = judge(claim, clips, papers)
         clip_results, paper_results = verify(claim, clip_results, paper_results)
+        for c in clip_results:
+            c.pop("full", None)
+        for p in paper_results:
+            p.pop("abstract", None)
     except Exception as exc:
         log.warning("Judging failed for %r: %s", claim["claim"][:60], exc)
         entry["note"] = (entry["note"] + " " if entry["note"] else "") + f"Judging failed: {exc.__class__.__name__}"
@@ -417,7 +463,7 @@ def claim_points(entry):
     return 0.0
 
 
-def claim_score(claims):
+def claim_score(claims, skipped=0):
     """Weighted score for the whole blend, 0 to 1, and the label it earns."""
     rows = [c for c in claims if c.get("points") is not None]
     if not rows:
@@ -447,7 +493,11 @@ def claim_score(claims):
         label = "Emerging"
     else:
         label = "Unverified"
-    if label in ("Emerging", "Unverified") and supported_n < 2 and research_conflicts == 0 and disputed == 0:
+    # "Perspectives" is for blends that are mostly lived experience: few checkable statements,
+    # or more statements skipped as opinion than checked.  A blend with real claims that we
+    # simply could not match to a study keeps its score and its honest label instead.
+    if (label in ("Emerging", "Unverified") and supported_n < 2 and research_conflicts == 0 and disputed == 0
+            and (checked <= 3 or skipped >= checked)):
         label = NO_SCORE_LABEL
     return {"score": score, "label": label, "checked": checked, "supported": supported_n,
             "research_conflicts": research_conflicts, "disputed": disputed}
@@ -465,6 +515,9 @@ def explain(result, claims):
     if result.get("label") == NO_SCORE_LABEL:
         return ("Mostly personal experience and general remarks. Fewer than 2 testable statements have published "
                 "research behind them, so no fact-check score is given.")
+    unmatched = n - sup
+    if result.get("label") in ("Unverified", "Emerging") and unmatched:
+        text += f"; {unmatched} could not be matched to a study"
     if result.get("supported", 0) < 3:
         text += "; score is capped because fewer than 3 statements have research behind them"
     return text + ". Only specific, checkable statements are counted; opinions and personal stories are skipped."
@@ -500,7 +553,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v4: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v5: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -509,7 +562,7 @@ def check_blend(blend, board, query, pending):
         return pending, report
 
     try:
-        claims = extract_claims(clips, query)
+        claims, skipped = extract_claims(clips, query)
     except Exception as exc:
         log.warning("Could not pick out statements: %s", exc)
         report["error"] = f"Could not pick out statements: {exc.__class__.__name__}: {exc}"
@@ -551,7 +604,7 @@ def check_blend(blend, board, query, pending):
     result = module.calculate_confidence(sources, len(shows), len(clips), disputed, domain)
     meta = module.confidence_metadata(result, len(shows), len(clips), disputed, domain)
 
-    graded = claim_score(report["claims"])
+    graded = claim_score(report["claims"], skipped)
     if graded is None:
         report["error"] = "No statement could be scored (see notes)."
         return pending, report
@@ -559,7 +612,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v4"
+    meta["score_method"] = "claim-weighted v5"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
