@@ -75,8 +75,8 @@ MAX_CLIP_CHARS = 1200
 OTHER_CLIP_CHARS = 500
 MAX_OTHER_CLIPS = 10
 ABSTRACT_CHARS = 1400
-PUBMED_RESULTS = 5
-MIN_RELEVANCE = 0.6          # a paper must be at least this relevant to count
+PUBMED_RESULTS = 8
+MIN_RELEVANCE = 0.75         # a paper must be at least this relevant to count
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 CONTACT = os.environ.get("PODBLENDZ_CONTACT_EMAIL", "").strip()
 PAUSE = 0.4                  # PubMed allows 3 requests a second without a key
@@ -87,6 +87,10 @@ POINTS_OTHER_SHOWS = 0.4         # other shows in the blend back it, no study fo
 POINTS_OTHER_DISAGREE = -0.4     # another show disagrees, no study either way
 POINTS_RESEARCH_CONFLICT = -1.0  # a study conflicts with it
 MIN_CHECKED_FOR_TOP = 3          # need this many checked statements to earn "Corroborated"
+ONE_PAPER_FACTOR = 0.85          # a statement backed by a single paper earns a little less
+CAP_ONE_SUPPORTED = 0.60         # blend score cap when only 1 statement has real research behind it
+CAP_TWO_SUPPORTED = 0.75         # ... and when only 2 do
+SKIP_KINDS = {"opinion", "personal_story", "advice", "general_remark"}
 
 STATUS_TEXT = {
     "supported": "Supported by published research",
@@ -147,15 +151,21 @@ def extract_claims(clips, query):
     numbered = "\n\n".join(f"[Clip {c['n']}] ({pretty(c['show'])})\n{c['text']}" for c in clips)
     system = (
         "You find checkable factual statements in podcast transcript clips. "
-        "A checkable statement asserts a research finding, a statistic, a definition used in science, "
-        "or a cause-and-effect claim about health, the brain, behavior or society. "
-        "Skip opinions, personal stories, advice, jokes and vague remarks. "
-        "Return JSON: {\"claims\": [{\"clip\": <clip number>, \"claim\": <the statement rewritten as one "
-        "standalone sentence>, \"quote\": <up to 25 words copied EXACTLY from that clip>, "
-        "\"kind\": <one of causal_claim (X causes or prevents Y), statistic (a number or rate), "
-        "research_finding (a study or expert consensus result), definition>, "
+        "A checkable statement is a SPECIFIC factual assertion that a scientific study could confirm or refute: "
+        "a research finding, a statistic, or a cause-and-effect claim about health, the brain, behavior or society. "
+        "SKIP: personal stories and anecdotes (one person's experience), opinions, advice, general remarks "
+        "(for example 'empathy is important', 'communication takes effort'), jokes, and anything vague. "
+        "Never make a statement broader than what the speaker said: if the speaker describes their own experience, "
+        "do not turn it into a claim about 'individuals' or 'people' in general. "
+        "The standalone sentence must say no more than the quote says. "
+        "Return JSON: {\"claims\": [{\"clip\": <clip number>, \"claim\": <the statement as one "
+        "standalone sentence, no broader than the quote>, \"quote\": <up to 25 words copied EXACTLY from that clip>, "
+        "\"kind\": <one of causal_claim (the speaker says X causes or prevents Y), statistic (a number or rate), "
+        "research_finding (the speaker reports what studies or experts found), definition, "
+        "or opinion / personal_story / advice / general_remark for anything that should be skipped>, "
         "\"search\": <3 to 6 plain keywords a medical librarian would search for>}]}. "
-        f"Return at most {MAX_CLAIMS} claims, the most important first. Return an empty list if none qualify."
+        f"Return at most {MAX_CLAIMS} claims, the most specific and important first. "
+        "Fewer is better than padding: return an empty list if nothing qualifies."
     )
     data = _chat_json(system, f"Topic of the blend: {query}\n\n{numbered}")
     by_n = {c["n"]: c for c in clips}
@@ -179,6 +189,9 @@ def extract_claims(clips, query):
             continue
         seen.add(key)
         kind = str(item.get("kind") or "").strip()
+        if kind in SKIP_KINDS:
+            log.info("Skipped (%s): %s", kind, claim[:60])
+            continue
         if kind not in KIND_WEIGHT:
             kind = DEFAULT_KIND
         claims.append({"clip": n, "show": clip["show"], "claim": claim, "quote": quote,
@@ -241,19 +254,24 @@ def judge(claim, clips, papers):
         f"[PMID {p['pmid']}] {p['title']} ({p['journal']}, {p['year']})\n{p['abstract']}" for p in papers) or "(none)"
 
     system = (
-        "You are a careful fact-checking assistant. Judge ONLY from the texts given, never from memory. "
-        "'supports' means the text states substantially the same finding or claim. If it merely covers the same "
-        "topic, answer 'unrelated' (papers) or 'silent' (clips). 'contradicts' means the text states the opposite "
-        "or a clearly conflicting finding. Be strict. "
-        "Return JSON: {\"other_clips\": [{\"clip\": <number>, \"relation\": \"supports|contradicts|silent\"}], "
+        "You are a strict fact-checking assistant. Judge ONLY from the texts given, never from memory. "
+        "'supports' means the text reports substantially the same specific finding about the same kind of "
+        "people or things. Sharing a topic, a keyword or a general theme is NOT support: answer 'unrelated' "
+        "(papers) or 'silent' (clips). A study of a different population, setting or question is 'unrelated'. "
+        "'contradicts' means the text reports a clearly conflicting finding. "
+        "For every 'supports' or 'contradicts' you MUST copy the exact words (at most 25) from that text that "
+        "justify it into \"evidence\"; if you cannot, answer unrelated or silent. "
+        "Return JSON: {\"other_clips\": [{\"clip\": <number>, \"relation\": \"supports|contradicts|silent\", "
+        "\"evidence\": \"<exact words>\"}], "
         "\"papers\": [{\"pmid\": \"<id>\", \"relation\": \"supports|contradicts|unrelated\", "
-        "\"relevance\": <0 to 1>}]}."
+        "\"relevance\": <0 to 1>, \"evidence\": \"<exact words from the abstract>\"}]}."
     )
     user = (f"STATEMENT TO CHECK:\n{claim['claim']}\n\nOTHER CLIPS IN THE BLEND:\n{other_text}\n\n"
             f"PUBLISHED ABSTRACTS:\n{paper_text}")
     data = _chat_json(system, user)
 
     valid_clips = {c["n"]: c["show"] for c in others}
+    clip_text = {c["n"]: c["text"][:OTHER_CLIP_CHARS] for c in others}
     by_pmid = {p["pmid"]: p for p in papers}
 
     clip_results = []
@@ -263,8 +281,11 @@ def judge(claim, clips, papers):
         except (TypeError, ValueError):
             continue
         rel = item.get("relation")
+        ev = str(item.get("evidence") or "").strip()
         if n in valid_clips and rel in ("supports", "contradicts"):
-            clip_results.append({"clip": n, "show": valid_clips[n], "relation": rel})
+            if not ev or _squash(ev) not in _squash(clip_text[n]):
+                continue                      # no real quote to back the judgement, so ignore it
+            clip_results.append({"clip": n, "show": valid_clips[n], "relation": rel, "evidence": ev})
 
     paper_results = []
     for item in (data.get("papers") or []):
@@ -275,8 +296,11 @@ def judge(claim, clips, papers):
         except (TypeError, ValueError):
             relevance = 0.0
         paper = by_pmid.get(pmid)
+        ev = str(item.get("evidence") or "").strip()
         if paper and rel in ("supports", "contradicts") and relevance >= MIN_RELEVANCE:
-            paper_results.append({"pmid": pmid, "title": paper["title"], "journal": paper["journal"],
+            if not ev or _squash(ev) not in _squash(paper["abstract"]):
+                continue                      # the quoted words are not in the abstract: do not count it
+            paper_results.append({"evidence": ev, "pmid": pmid, "title": paper["title"], "journal": paper["journal"],
                                   "year": paper["year"], "url": paper["url"],
                                   "relation": rel, "relevance": round(relevance, 2)})
     return clip_results, paper_results
@@ -350,7 +374,8 @@ def claim_points(entry):
     if conflict:
         return 0.0 if support else POINTS_RESEARCH_CONFLICT
     if support:
-        return round(max(support), 2)
+        factor = 1.0 if len(support) >= 2 else ONE_PAPER_FACTOR
+        return round(max(support) * factor, 2)
     if status == "disputed":
         return POINTS_OTHER_DISAGREE
     if status == "other_shows_only":
@@ -368,21 +393,27 @@ def claim_score(claims):
     raw = sum(c["weight"] * c["points"] for c in rows) / total_weight
     score = round(max(0.0, min(raw, 1.0)), 2)
 
+    supported_n = sum(1 for c in rows if c["status"] == "supported")
+    if supported_n <= 1:
+        score = min(score, CAP_ONE_SUPPORTED)
+    elif supported_n == 2:
+        score = min(score, CAP_TWO_SUPPORTED)
+
     research_conflicts = sum(1 for c in rows if c.get("disputed_by") == "research")
     disputed = sum(1 for c in rows if c["status"] == "disputed")
     checked = len(rows)
 
     if research_conflicts >= 1 or disputed >= 2:
         label = "Contested"
-    elif checked >= MIN_CHECKED_FOR_TOP and score >= 0.85 and disputed == 0:
+    elif supported_n >= MIN_CHECKED_FOR_TOP and score >= 0.85 and disputed == 0:
         label = "Corroborated"
-    elif checked >= 2 and score >= 0.70:
+    elif supported_n >= 2 and score >= 0.70:
         label = "Supported"
     elif score >= 0.50:
         label = "Emerging"
     else:
         label = "Unverified"
-    return {"score": score, "label": label, "checked": checked,
+    return {"score": score, "label": label, "checked": checked, "supported": supported_n,
             "research_conflicts": research_conflicts, "disputed": disputed}
 
 
@@ -395,7 +426,9 @@ def explain(result, claims):
         text += f"; {k} conflict{'s' if k == 1 else ''} with research"
     elif result["disputed"]:
         text += f"; {result['disputed']} disputed by another show"
-    return text + ". Weighted by statement type: cause-and-effect claims count most."
+    if result.get("supported", 0) < 3:
+        text += "; score is capped because fewer than 3 statements have research behind them"
+    return text + ". Only specific, checkable statements are counted; opinions and personal stories are skipped."
 
 
 # ---------------------------------------------------------------------------
@@ -428,7 +461,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v1: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v2: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -487,7 +520,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v1"
+    meta["score_method"] = "claim-weighted v2"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
@@ -536,9 +569,13 @@ def report_text(report):
         for p in c["papers"]:
             verb = "Supports" if p["relation"] == "supports" else "CONFLICTS"
             lines.append(f"   {verb}: {p['title']} ({p['journal']}, {p['year']}) {p['url']}")
+            if p.get("evidence"):
+                lines.append(f"      because the abstract says: \"{p['evidence']}\"")
         for o in c["other_shows"]:
             verb = "Backed by" if o["relation"] == "supports" else "Disagreed with by"
             lines.append(f"   {verb}: {pretty(o['show'])}, clip {o['clip']}")
+            if o.get("evidence"):
+                lines.append(f"      who said: \"{o['evidence']}\"")
         if c.get("note"):
             lines.append(f"   Note: {c['note']}")
         lines.append("")
