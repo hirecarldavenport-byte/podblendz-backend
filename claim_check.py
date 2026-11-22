@@ -160,7 +160,7 @@ def extract_claims(clips, query):
         "(for example 'empathy is important', 'communication takes effort'), jokes, and anything vague. "
         "Never make a statement broader than what the speaker said: if the speaker describes their own experience, "
         "do not turn it into a claim about 'individuals' or 'people' in general. "
-        "The standalone sentence must say no more than the quote says. "
+        "The standalone sentence must say no more than the quote says: one idea per statement, and never add a fact, cause or example that is not in the quote (do not join two claims with 'and'). "
         "Return JSON: {\"claims\": [{\"clip\": <clip number>, \"claim\": <the statement as one "
         "standalone sentence, no broader than the quote>, \"quote\": <up to 25 words copied EXACTLY from that clip>, "
         "\"kind\": <one of causal_claim (the speaker says X causes or prevents Y), statistic (a number or rate), "
@@ -323,6 +323,7 @@ def verify(claim, clip_results, paper_results):
         "You are a skeptical reviewer. For each item you get a STATEMENT and a short quoted text. "
         "Answer true ONLY if a reader who knew nothing else would accept, from that quoted text alone, that it "
         "SUPPORTS the statement (relation=supports) or CONFLICTS with it (relation=contradicts). "
+        "Answer false if the statement is stronger or more absolute than the text (for example the statement says 'lose the chance', 'always' or 'dictates' but the text only says 'better' or 'linked'). "
         "Answer false if the text just shares the topic, is a general remark, is an example of a different point, "
         "is about a different group or setting, or only loosely resembles the statement. "
         "Return JSON: {\"items\": [{\"id\": \"<id>\", \"holds\": true|false}]}."
@@ -499,7 +500,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v3: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v4: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -558,7 +559,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v3"
+    meta["score_method"] = "claim-weighted v4"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
