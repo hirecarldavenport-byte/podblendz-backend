@@ -77,6 +77,7 @@ OTHER_CLIP_CHARS = 500
 MAX_OTHER_CLIPS = 10
 ABSTRACT_CHARS = 1400
 PUBMED_RESULTS = 8
+POOL_MAX = 12                # studies found for other statements that get a second look
 MIN_RELEVANCE = 0.75         # a paper must be at least this relevant to count
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 CONTACT = os.environ.get("PODBLENDZ_CONTACT_EMAIL", "").strip()
@@ -158,6 +159,8 @@ def extract_claims(clips, query):
         "Also SKIP statements that only define a social idea or value (for example what 'embracing neurodiversity' means) or that restate common sense. "
         "SKIP: personal stories and anecdotes (one person's experience), opinions, advice, general remarks "
         "(for example 'empathy is important', 'communication takes effort'), jokes, and anything vague. "
+        "SKIP fragments that only make sense with missing context (for example 'you will see a big reduction' without saying "
+        "what causes it). "
         "Never make a statement broader than what the speaker said: if the speaker describes their own experience, "
         "do not turn it into a claim about 'individuals' or 'people' in general. "
         "The standalone sentence must say no more than the quote says: one idea per statement, and never add a fact, cause or example that is not in the quote (do not join two claims with 'and'). "
@@ -213,6 +216,7 @@ def tighten_claims(claims):
         "For each item, compare the STATEMENT with the QUOTE. If the statement contains any fact, cause or example "
         "that the quote does not say, rewrite the statement so it says only what the quote says (keep the quote's "
         "hedging, such as 'can' or 'is associated with'). If the quote says nothing checkable, set keep to false. "
+        "Also, if two items state the same finding, keep only the one with the clearer quote and set keep to false for the other. "
         "Return JSON: {\"items\": [{\"id\": <number>, \"statement\": \"<rewritten or original>\", \"keep\": true|false}]}."
     )
     listing = "\n".join(f"- id {i} | STATEMENT: {c['claim']} | QUOTE: {c['quote']}" for i, c in enumerate(claims))
@@ -363,6 +367,8 @@ def verify(claim, clip_results, paper_results):
         "it came from. Answer holds=true if the full text reports a finding that supports the statement "
         "(relation=supports) or conflicts with it (relation=contradicts), at about the strength the statement claims. "
         "A hedged statement ('is associated with', 'can increase', 'may') is supported by a finding of association. "
+        "If the statement names a kind of evidence (clinical trials, randomized trials, a meta-analysis), the text must report that "
+        "kind of evidence or a synthesis of it; an observational follow-up of one patient group does not support 'clinical trials show'. "
         "Answer holds=false if the text only shares the topic, is about a different group or setting, is background "
         "or a general remark rather than a finding, or if the statement is clearly stronger than the text "
         "(the statement says 'causes', 'always' or 'dictates' but the text reports only a link or a modest effect). "
@@ -409,10 +415,19 @@ def check_one(claim, clips):
 
     entry["papers"] = paper_results
     entry["other_shows"] = clip_results
-    supports_p = [p for p in paper_results if p["relation"] == "supports"]
-    contra_p = [p for p in paper_results if p["relation"] == "contradicts"]
-    supports_s = [c for c in clip_results if c["relation"] == "supports"]
-    contra_s = [c for c in clip_results if c["relation"] == "contradicts"]
+    entry["_papers"] = papers
+    entry["_pubmed_failed"] = pubmed_failed
+    _grade(entry)
+    return entry
+
+
+def _grade(entry):
+    """Set the status and points from the papers and other-show matches on the entry."""
+    supports_p = [p for p in entry["papers"] if p["relation"] == "supports"]
+    contra_p = [p for p in entry["papers"] if p["relation"] == "contradicts"]
+    supports_s = [c for c in entry["other_shows"] if c["relation"] == "supports"]
+    contra_s = [c for c in entry["other_shows"] if c["relation"] == "contradicts"]
+    entry.pop("disputed_by", None)
 
     if contra_p:
         entry["status"] = "disputed"
@@ -422,20 +437,48 @@ def check_one(claim, clips):
     elif supports_p:
         entry["status"] = "supported"
         if contra_s:
-            entry["note"] = "Another show in the blend disagrees."
+            entry["note"] = (entry.get("note", "") + " Another show in the blend disagrees.").strip()
     elif contra_s:
         entry["status"] = "disputed"
         entry["disputed_by"] = "other shows"
     elif supports_s:
         entry["status"] = "other_shows_only"
-    elif pubmed_failed:
+    elif entry.get("_pubmed_failed"):
         entry["status"] = "unchecked"          # we could not look, so do not say "none found"
     else:
         entry["status"] = "no_source"
-        if not papers:
+        if not entry.get("_papers"):
             entry["note"] = "PubMed returned no papers with an abstract for this search."
     entry["points"] = claim_points(entry)
-    return entry
+
+
+def recheck_with_pool(entries):
+    """Each statement was searched on its own, so the same finding can get a study in one search and
+    none in another.  Give every unsupported statement a second look at the studies found for the others."""
+    pool = {}
+    for e in entries:
+        for p in e.get("_papers", []):
+            pool.setdefault(p["pmid"], p)
+    for e in entries:
+        if e["status"] not in ("no_source", "other_shows_only"):
+            continue
+        seen = {p["pmid"] for p in e.get("_papers", [])}
+        candidates = [p for pm, p in pool.items() if pm not in seen][:POOL_MAX]
+        if not candidates:
+            continue
+        try:
+            _, found = judge(e, [], candidates)
+            _, found = verify(e, [], found)
+        except Exception as exc:
+            log.warning("Second look failed for %r: %s", e["claim"][:60], exc)
+            continue
+        if found:
+            for p in found:
+                p.pop("abstract", None)
+            e["papers"] = e["papers"] + found
+            e["note"] = (e.get("note", "") + " Support came from studies found while checking other statements.").strip()
+            _grade(e)
+            log.info("Second look found support for: %s", e["claim"][:70])
 
 
 # ---------------------------------------------------------------------------
@@ -553,7 +596,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v5: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v6: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -570,6 +613,10 @@ def check_blend(blend, board, query, pending):
 
     log.info("Checking %d statement(s)...", len(claims))
     report["claims"] = [check_one(c, clips) for c in claims]
+    recheck_with_pool(report["claims"])
+    for c in report["claims"]:
+        for k in [k for k in c if k.startswith("_")]:
+            del c[k]
 
     if report["claims"] and not any(c["pubmed_ok"] for c in report["claims"]):
         report["error"] = ("PubMed could not be reached, so nothing was checked against research. "
@@ -612,7 +659,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v5"
+    meta["score_method"] = "claim-weighted v6"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
