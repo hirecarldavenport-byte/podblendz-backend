@@ -2,14 +2,15 @@
 backfill_titles.py  -  fill in missing episode titles from the tags inside your audio files.
 
 Why: the database stores each episode's title as its id code, so blends built from most shows
-have no episode list.  The real title is tagged inside each MP3 (it is read from the first 256 KB
-of the file in S3, so this is cheap).
+have no episode list.  The real title is tagged inside each MP3 and is read with a few small
+downloads from S3 (not the whole file).
 
   python backfill_titles.py            READS ONLY.  Fetches titles, saves episode_titles.csv, shows a summary.
   python backfill_titles.py --apply    ALSO writes them into podblendz.db (a backup copy is made first).
 
-It only covers episodes that are in your search index (the chunked_segments folder), because those
-are the only ones a blend can use.  Safe to stop and run again: finished episodes are skipped.
+It only covers episodes in your search index (the chunked_segments folder), because those are the
+only ones a blend can use.  Safe to stop and run again: episodes that already have a title are
+skipped, and the ones that failed are tried again.
 """
 import argparse
 import csv
@@ -25,8 +26,15 @@ BUCKET = os.environ.get("PODBLENDZ_RAW_AUDIO_BUCKET", "podblendz-episode-audio")
 INDEX_DIR = "chunked_segments"
 OUT_CSV = "episode_titles.csv"
 DB = "podblendz.db"
-RANGE_BYTES = 262144
+FIRST_READ = 262144
+HOP_READ = 8192
+MAX_REQUESTS = 14
 WORKERS = 8
+SMALL_FRAME = 1_000_000          # text frames are tiny; anything bigger is skipped over, not downloaded
+
+TITLE_IDS = ("TIT2", "TT2")
+ALBUM_IDS = ("TALB", "TAL")
+YEAR_IDS = ("TDRC", "TYER", "TYE")
 
 
 def _decode(raw):
@@ -47,43 +55,72 @@ def _decode(raw):
     return text.split("\x00")[0].strip()
 
 
-def read_id3_text(data, wanted=("TIT2", "TALB", "TDRC", "TYER")):
-    """Read a few text frames from the start of an MP3 (ID3v2.3 / v2.4).  Works on a partial file."""
+class Reader:
+    """Reads bytes of a file by position, downloading only what is needed."""
+
+    def __init__(self, get_range):
+        self.get_range = get_range
+        self.start, self.buf, self.requests = 0, b"", 0
+
+    def read(self, pos, n, want=None):
+        if self.start <= pos and pos + n <= self.start + len(self.buf):
+            return self.buf[pos - self.start:pos - self.start + n]
+        if self.requests >= MAX_REQUESTS:
+            return b""
+        self.requests += 1
+        size = max(n, want or HOP_READ)
+        data = self.get_range(pos, size)
+        self.start, self.buf = pos, data
+        return data[:n] if len(data) >= n else b""
+
+
+def read_id3_text(get_range):
+    """Title, album and year from the ID3v2 tag at the start of an MP3 (v2.2, v2.3 and v2.4)."""
+    r = Reader(get_range)
+    head = r.read(0, 10, FIRST_READ)
     out = {}
-    if len(data) < 10 or data[:3] != b"ID3":
+    if len(head) < 10 or head[:3] != b"ID3":
         return out
-    major = data[3]
-    if major not in (3, 4):
+    major, flags = head[3], head[5]
+    if major not in (2, 3, 4):
         return out
-    flags = data[5]
-    tag_size = (data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9]
+    tag_end = 10 + ((head[6] << 21) | (head[7] << 14) | (head[8] << 7) | head[9])
     pos = 10
-    if flags & 0x40 and len(data) >= pos + 4:                        # extended header
-        ext = data[pos:pos + 4]
-        ext_size = ((ext[0] << 21) | (ext[1] << 14) | (ext[2] << 7) | ext[3]) if major == 4 else struct.unpack(">I", ext)[0] + 4
-        pos += ext_size
-    end = min(10 + tag_size, len(data))
-    while pos + 10 <= end:
-        fid = data[pos:pos + 4]
-        if fid[0] == 0:                                               # padding
+    if major >= 3 and flags & 0x40:                                     # extended header
+        ext = r.read(pos, 4)
+        if len(ext) < 4:
+            return out
+        pos += ((ext[0] << 21) | (ext[1] << 14) | (ext[2] << 7) | ext[3]) if major == 4 else struct.unpack(">I", ext)[0] + 4
+    id_len, hdr_len = (3, 6) if major == 2 else (4, 10)
+
+    while pos + hdr_len <= tag_end:
+        h = r.read(pos, hdr_len)
+        if len(h) < hdr_len or h[0] == 0:
             break
-        raw_size = data[pos + 4:pos + 8]
-        if major == 4:
-            size = (raw_size[0] << 21) | (raw_size[1] << 14) | (raw_size[2] << 7) | raw_size[3]
+        fid = h[:id_len].decode("latin-1", "replace")
+        sz = h[id_len:id_len + (3 if major == 2 else 4)]
+        if major == 2:
+            size = (sz[0] << 16) | (sz[1] << 8) | sz[2]
+        elif major == 4:
+            size = (sz[0] << 21) | (sz[1] << 14) | (sz[2] << 7) | sz[3]
         else:
-            size = struct.unpack(">I", raw_size)[0]
-        body_start = pos + 10
-        if size <= 0 or body_start + size > len(data):                # frame runs past what we downloaded
-            fid_s = fid.decode("latin-1", "replace")
-            if fid_s in wanted and body_start < len(data):
-                out[fid_s] = _decode(data[body_start:len(data)])
+            size = struct.unpack(">I", sz)[0]
+        body = pos + hdr_len
+        if size <= 0 or body + size > tag_end + 1:
             break
-        fid_s = fid.decode("latin-1", "replace")
-        if fid_s in wanted:
-            out[fid_s] = _decode(data[body_start:body_start + size])
-        if "TIT2" in out and ("TALB" in out or pos > 20000):
+        if fid in TITLE_IDS + ALBUM_IDS + YEAR_IDS and size <= SMALL_FRAME:
+            data = r.read(body, size, size)
+            if len(data) == size:
+                text = _decode(data)
+                if fid in TITLE_IDS:
+                    out["TIT2"] = text
+                elif fid in ALBUM_IDS:
+                    out["TALB"] = text
+                elif "TDRC" not in out:
+                    out["TDRC"] = text
+        if "TIT2" in out:
             break
-        pos = body_start + size
+        pos = body + size                                                # skip frames we do not need (cover art)
     return out
 
 
@@ -91,23 +128,50 @@ def episode_files():
     items = []
     for path in glob.glob(os.path.join(INDEX_DIR, "*", "*", "*.json")):
         parts = path.replace("\\", "/").split("/")
-        items.append((parts[-1][:-5], parts[-2], parts[-3]))           # hash, show, category
+        items.append((parts[-1][:-5], parts[-2], parts[-3]))             # hash, show, category
     return items
 
 
-def fetch_one(s3, hash_, show, category):
-    key = f"raw_audio/{category}/{show}/{hash_}.mp3"
+_key_map = None
+
+
+def key_for(s3, hash_, show, category):
+    """Where the audio really is.  Normally raw_audio/<category>/<show>/<hash>.mp3; otherwise look it up."""
+    global _key_map
+    guess = f"raw_audio/{category}/{show}/{hash_}.mp3"
+    return guess
+
+
+def build_key_map(s3):
+    keys = {}
+    pager = s3.get_paginator("list_objects_v2")
+    for page in pager.paginate(Bucket=BUCKET, Prefix="raw_audio/"):
+        for obj in page.get("Contents", []):
+            name = obj["Key"].rsplit("/", 1)[-1]
+            if name.endswith(".mp3"):
+                keys[name[:-4]] = obj["Key"]
+    return keys
+
+
+def fetch_one(s3, hash_, show, category, key=None):
+    key = key or f"raw_audio/{category}/{show}/{hash_}.mp3"
+
+    def get_range(start, length):
+        try:
+            return s3.get_object(Bucket=BUCKET, Key=key, Range=f"bytes={start}-{start + length - 1}")["Body"].read()
+        except Exception as exc:
+            if exc.__class__.__name__ in ("InvalidRange",):
+                return b""
+            raise
+
     try:
-        data = s3.get_object(Bucket=BUCKET, Key=key, Range=f"bytes=0-{RANGE_BYTES - 1}")["Body"].read()
+        tags = read_id3_text(get_range)
     except Exception as exc:
-        return hash_, show, "", "", f"{exc.__class__.__name__}"
-    tags = read_id3_text(data)
+        return {"episode_id": hash_, "show": show, "title": "", "year": "", "problem": exc.__class__.__name__}
     title = (tags.get("TIT2") or "").strip()
-    album = (tags.get("TALB") or "").strip()
-    year = (tags.get("TDRC") or tags.get("TYER") or "")[:4]
-    if not title:
-        return hash_, show, "", year, "no title tag"
-    return hash_, show, title, year, ""
+    year = (tags.get("TDRC") or "")[:4]
+    return {"episode_id": hash_, "show": show, "title": title, "year": year,
+            "problem": "" if title else "no title tag"}
 
 
 def load_done():
@@ -119,38 +183,60 @@ def load_done():
     return done
 
 
+def save_done(done):
+    with open(OUT_CSV, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["episode_id", "show", "title", "year", "problem"])
+        w.writeheader()
+        w.writerows(done.values())
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="write the titles into podblendz.db")
     args = ap.parse_args()
 
     import boto3
-    s3 = boto3.client("s3")
+    s3 = boto3.client("s3", config=boto3.session.Config(max_pool_connections=WORKERS * 2))
     files = episode_files()
     done = load_done()
-    todo = [f for f in files if f[0] not in done]
-    print(f"Episodes in your search index: {len(files)} | already fetched: {len(done)} | to fetch: {len(todo)}")
+    todo = [f for f in files if f[0] not in done or not done[f[0]]["title"]]
+    print(f"Episodes in your search index: {len(files)} | with a title already: "
+          f"{sum(1 for r in done.values() if r['title'])} | to fetch or retry: {len(todo)}")
 
     if todo:
-        new_rows, problems = [], {}
+        key_map = None
+        results, problems = {}, {}
         with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            futures = [pool.submit(fetch_one, s3, h, s, c) for h, s, c in todo]
+            futures = {pool.submit(fetch_one, s3, h, s, c): (h, s, c) for h, s, c in todo}
             for n, fut in enumerate(as_completed(futures), 1):
-                h, show, title, year, err = fut.result()
-                new_rows.append({"episode_id": h, "show": show, "title": title, "year": year, "problem": err})
-                if err:
-                    problems[err] = problems.get(err, 0) + 1
+                row = fut.result()
+                results[row["episode_id"]] = row
                 if n % 200 == 0:
                     print(f"  ...{n}/{len(todo)}")
-        write_header = not os.path.exists(OUT_CSV)
-        with open(OUT_CSV, "a", encoding="utf-8", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=["episode_id", "show", "title", "year", "problem"])
-            if write_header:
-                w.writeheader()
-            w.writerows(new_rows)
-        done = load_done()
+
+        missing = [futures[f] for f in futures if results[futures[f][0]]["problem"] in ("ClientError", "NoSuchKey")]
+        if missing:
+            print(f"{len(missing)} file(s) are not where the index says. Listing the bucket to find them...")
+            key_map = build_key_map(s3)
+            print(f"  found {len(key_map)} audio files in the bucket")
+            with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+                futs = []
+                for h, s, c in missing:
+                    if h in key_map:
+                        futs.append(pool.submit(fetch_one, s3, h, s, c, key_map[h]))
+                    else:
+                        results[h]["problem"] = "audio file not found in bucket"
+                for fut in as_completed(futs):
+                    row = fut.result()
+                    results[row["episode_id"]] = row
+
+        for row in results.values():
+            done[row["episode_id"]] = row
+            if row["problem"]:
+                problems[row["problem"]] = problems.get(row["problem"], 0) + 1
+        save_done(done)
         if problems:
-            print("Problems:", problems)
+            print("Still without a title:", problems)
 
     good = [r for r in done.values() if r["title"]]
     print(f"\nTitles found: {len(good)} of {len(done)}")
@@ -160,10 +246,14 @@ def main():
         s[1] += 1
         s[0] += 1 if r["title"] else 0
     for show, (ok, total) in sorted(per_show.items()):
-        print(f"  {show:35s} {ok:4d} / {total}")
-    print("\nSamples:")
-    for r in good[:8]:
-        print(f"  {r['show']:18s} {r['title'][:80]}")
+        flag = "" if ok == total else "   <-- short"
+        print(f"  {show:35s} {ok:4d} / {total}{flag}")
+    print("\nSamples (first from each of a few shows):")
+    shown = set()
+    for r in good:
+        if r["show"] in ("diary_of_a_ceo", "ologies", "lex_fridman", "hidden_brain", "huberman_lab", "science_vs") and r["show"] not in shown:
+            shown.add(r["show"])
+            print(f"  {r['show']:18s} {r['title'][:80]}")
 
     if not args.apply:
         print("\nREAD ONLY - nothing was written to the database. Add --apply to do that.")
