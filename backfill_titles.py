@@ -193,13 +193,15 @@ def save_done(done):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true", help="write the titles into podblendz.db")
+    ap.add_argument("--retry", action="store_true", help="look again at files that had no title tag")
     args = ap.parse_args()
 
     import boto3
     s3 = boto3.client("s3", config=boto3.session.Config(max_pool_connections=WORKERS * 2))
     files = episode_files()
     done = load_done()
-    todo = [f for f in files if f[0] not in done or not done[f[0]]["title"]]
+    todo = [f for f in files if f[0] not in done
+            or (not done[f[0]]["title"] and (args.retry or done[f[0]]["problem"] != "no title tag"))]
     print(f"Episodes in your search index: {len(files)} | with a title already: "
           f"{sum(1 for r in done.values() if r['title'])} | to fetch or retry: {len(todo)}")
 
@@ -237,6 +239,23 @@ def main():
         save_done(done)
         if problems:
             print("Still without a title:", problems)
+
+    # second source: titles already listed in episodes_truth.csv (the blend builder reads this too)
+    truth = {}
+    csv_path = os.environ.get("PODBLENDZ_EPISODES_CSV", "episodes_truth.csv")
+    if os.path.exists(csv_path):
+        with open(csv_path, encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                if (r.get("title") or "").strip():
+                    truth[r["episode_hash"]] = r["title"].strip()
+    from_csv = 0
+    for r in done.values():
+        if not r["title"] and r["episode_id"] in truth:
+            r["title"], r["problem"] = truth[r["episode_id"]], ""
+            from_csv += 1
+    save_done(done)
+    if from_csv:
+        print(f"\n{from_csv} more title(s) came from episodes_truth.csv")
 
     good = [r for r in done.values() if r["title"]]
     print(f"\nTitles found: {len(good)} of {len(done)}")
