@@ -159,6 +159,10 @@ def extract_claims(clips, query):
         "Also SKIP statements that only define a social idea or value (for example what 'embracing neurodiversity' means) or that restate common sense. "
         "SKIP: personal stories and anecdotes (one person's experience), opinions, advice, general remarks "
         "(for example 'empathy is important', 'communication takes effort'), jokes, and anything vague. "
+        "ALSO SKIP: metaphors and analogies (for example 'it is like a muscle'), universal truisms (for example "
+        "'most relationships have conflict'), coaching tips and how-to techniques about what to say or do, unless the speaker "
+        "cites research or specific data for them, and guesses or predictions the speaker hedges ('might', 'potentially', 'I think'). "
+        "Label all of these advice, general_remark or opinion. "
         "SKIP fragments that only make sense with missing context (for example 'you will see a big reduction' without saying "
         "what causes it). "
         "Never make a statement broader than what the speaker said: if the speaker describes their own experience, "
@@ -369,6 +373,8 @@ def verify(claim, clip_results, paper_results):
         "A hedged statement ('is associated with', 'can increase', 'may') is supported by a finding of association. "
         "If the statement names a kind of evidence (clinical trials, randomized trials, a meta-analysis), the text must report that "
         "kind of evidence or a synthesis of it; an observational follow-up of one patient group does not support 'clinical trials show'. "
+        "If the statement is about living people, a study of dead bodies, tissue samples, animals or cells does not support it, "
+        "and neither does a text that mentions the topic only in passing without testing it. "
         "Answer holds=false if the text only shares the topic, is about a different group or setting, is background "
         "or a general remark rather than a finding, or if the statement is clearly stronger than the text "
         "(the statement says 'causes', 'always' or 'dictates' but the text reports only a link or a modest effect). "
@@ -596,7 +602,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v6: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v7: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -610,6 +616,31 @@ def check_blend(blend, board, query, pending):
         log.warning("Could not pick out statements: %s", exc)
         report["error"] = f"Could not pick out statements: {exc.__class__.__name__}: {exc}"
         return pending, report
+
+    if not claims:
+        # Nothing specific enough to test (advice, stories, metaphors).  That is a result, not a failure:
+        # label it Perspectives instead of leaving it "Not yet checked".
+        module = _load_confidence_module()
+        if module is None:
+            report["error"] = "confidence.py not found, so no score was calculated."
+            return pending, report
+        shows = {c["show"] for c in clips}
+        domain = module.domain_for_board(board)
+        result = module.calculate_confidence([], len(shows), len(clips), 0, domain)
+        meta = module.confidence_metadata(result, len(shows), len(clips), 0, domain)
+        meta["consensus_score"] = meta["score"]
+        meta["score"] = 0.0
+        meta["label"] = NO_SCORE_LABEL
+        meta["score_method"] = "claim-weighted v7"
+        meta["explanation"] = ("Mostly advice, personal experience and general remarks. No specific research claims "
+                               "were found to check, so no fact-check score is given.")
+        meta.update({"claims_found": 0, "claims_checked": 0, "claims_supported": 0,
+                     "claims_other_shows_only": 0, "claims_no_source": 0, "claims_disputed": 0,
+                     "claims_unchecked": 0,
+                     "checked_with": ["PubMed abstracts", "other shows in the blend"],
+                     "checked_at": report["checked_at"]})
+        report["confidence"] = {k: v for k, v in meta.items() if k != "supporting_sources"}
+        return meta, report
 
     log.info("Checking %d statement(s)...", len(claims))
     report["claims"] = [check_one(c, clips) for c in claims]
@@ -659,7 +690,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v6"
+    meta["score_method"] = "claim-weighted v7"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
