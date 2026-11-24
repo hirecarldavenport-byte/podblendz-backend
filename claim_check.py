@@ -78,8 +78,8 @@ MAX_OTHER_CLIPS = 10
 ABSTRACT_CHARS = 1400
 PUBMED_RESULTS = 8
 POOL_MAX = 12                # studies found for other statements that get a second look
-MIN_RELEVANCE = 0.75         # a paper must be at least this relevant to count
-POOL_MIN_RELEVANCE = 0.85    # support found only through the second look must clear a higher bar
+MIN_RELEVANCE = 0.85         # a paper must be at least this relevant to count (real matches score 1.0; near-misses about 0.8)
+POOL_MIN_RELEVANCE = 0.90    # support found only through the second look must clear a higher bar
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 CONTACT = os.environ.get("PODBLENDZ_CONTACT_EMAIL", "").strip()
 PAUSE = 0.4                  # PubMed allows 3 requests a second without a key
@@ -376,6 +376,8 @@ def verify(claim, clip_results, paper_results):
         "A hedged statement ('is associated with', 'can increase', 'may') is supported by a finding of association. "
         "If the statement names a kind of evidence (clinical trials, randomized trials, a meta-analysis), the text must report that "
         "kind of evidence or a synthesis of it; an observational follow-up of one patient group does not support 'clinical trials show'. "
+        "The text must report the same outcome as the statement: a paper on mental disorders does not support a statement about dementia, "
+        "and a paper on one disease does not support a statement about another. "
         "For a statistic or a trend (a number, a percentage, something rising or shrinking), the text must report that same measure "
         "or direction for the same group; a text about a related problem, cause or consequence (for example a staff shortage, "
         "when the statement is about headcount) does not support it. "
@@ -646,7 +648,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v8: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v9: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -675,7 +677,7 @@ def check_blend(blend, board, query, pending):
         meta["consensus_score"] = meta["score"]
         meta["score"] = 0.0
         meta["label"] = NO_SCORE_LABEL
-        meta["score_method"] = "claim-weighted v8"
+        meta["score_method"] = "claim-weighted v9"
         meta["explanation"] = ("Mostly advice, personal experience and general remarks. No specific research claims "
                                "were found to check, so no fact-check score is given.")
         meta.update({"claims_found": 0, "claims_checked": 0, "claims_supported": 0,
@@ -736,7 +738,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v8"
+    meta["score_method"] = "claim-weighted v9"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
