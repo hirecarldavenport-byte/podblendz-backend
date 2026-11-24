@@ -79,6 +79,7 @@ ABSTRACT_CHARS = 1400
 PUBMED_RESULTS = 8
 POOL_MAX = 12                # studies found for other statements that get a second look
 MIN_RELEVANCE = 0.75         # a paper must be at least this relevant to count
+POOL_MIN_RELEVANCE = 0.85    # support found only through the second look must clear a higher bar
 EUTILS = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 CONTACT = os.environ.get("PODBLENDZ_CONTACT_EMAIL", "").strip()
 PAUSE = 0.4                  # PubMed allows 3 requests a second without a key
@@ -162,6 +163,8 @@ def extract_claims(clips, query):
         "ALSO SKIP: metaphors and analogies (for example 'it is like a muscle'), universal truisms (for example "
         "'most relationships have conflict'), coaching tips and how-to techniques about what to say or do, unless the speaker "
         "cites research or specific data for them, and guesses or predictions the speaker hedges ('might', 'potentially', 'I think'). "
+        "ALSO SKIP forecasts and predictions about the future (what 'might', 'could' or 'will' happen), and a speaker's own coined "
+        "terms or frameworks (for example 'what I call the era of ...'). "
         "Label all of these advice, general_remark or opinion. "
         "SKIP fragments that only make sense with missing context (for example 'you will see a big reduction' without saying "
         "what causes it). "
@@ -373,6 +376,9 @@ def verify(claim, clip_results, paper_results):
         "A hedged statement ('is associated with', 'can increase', 'may') is supported by a finding of association. "
         "If the statement names a kind of evidence (clinical trials, randomized trials, a meta-analysis), the text must report that "
         "kind of evidence or a synthesis of it; an observational follow-up of one patient group does not support 'clinical trials show'. "
+        "For a statistic or a trend (a number, a percentage, something rising or shrinking), the text must report that same measure "
+        "or direction for the same group; a text about a related problem, cause or consequence (for example a staff shortage, "
+        "when the statement is about headcount) does not support it. "
         "If the statement is about living people, a study of dead bodies, tissue samples, animals or cells does not support it, "
         "and neither does a text that mentions the topic only in passing without testing it. "
         "Answer holds=false if the text only shares the topic, is about a different group or setting, is background "
@@ -458,6 +464,43 @@ def _grade(entry):
     entry["points"] = claim_points(entry)
 
 
+def broaden_search(entry, clips):
+    """If the first search found nothing that backs a statement, try two other searches written the way a
+    researcher would title the paper (no specific numbers), and judge only the new papers."""
+    if entry["status"] not in ("no_source", "other_shows_only") or entry.get("_pubmed_failed"):
+        return
+    try:
+        data = _chat_json(
+            "You write PubMed searches. Given a statement from a podcast, write 2 different short searches (3 to 7 plain words each) "
+            "that a researcher would use to find a published study on the same finding. Name the topic, the exposure and the outcome. "
+            "Do NOT include specific numbers, percentages or step counts. "
+            "Return JSON: {\"queries\": [\"...\", \"...\"]}.",
+            f"STATEMENT: {entry['claim']}")
+        queries = [str(q).strip() for q in (data.get("queries") or []) if str(q).strip()][:2]
+        seen = {p["pmid"] for p in entry.get("_papers", [])}
+        new = []
+        for q in queries:
+            for p in pubmed_search(q):
+                if p["pmid"] not in seen:
+                    seen.add(p["pmid"])
+                    new.append(p)
+        if not new:
+            return
+        entry["_papers"] = entry.get("_papers", []) + new
+        _, found = judge(entry, [], new[:POOL_MAX])
+        _, found = verify(entry, [], found)
+    except Exception as exc:
+        log.warning("Wider search failed for %r: %s", entry["claim"][:60], exc)
+        return
+    if found:
+        for p in found:
+            p.pop("abstract", None)
+        entry["papers"] = entry["papers"] + found
+        entry["note"] = (entry.get("note", "") + " Support came from a wider search without the exact numbers.").strip()
+        _grade(entry)
+        log.info("Wider search found support for: %s", entry["claim"][:70])
+
+
 def recheck_with_pool(entries):
     """Each statement was searched on its own, so the same finding can get a study in one search and
     none in another.  Give every unsupported statement a second look at the studies found for the others."""
@@ -475,6 +518,7 @@ def recheck_with_pool(entries):
         try:
             _, found = judge(e, [], candidates)
             _, found = verify(e, [], found)
+            found = [p for p in found if p.get("relevance", 0) >= POOL_MIN_RELEVANCE]
         except Exception as exc:
             log.warning("Second look failed for %r: %s", e["claim"][:60], exc)
             continue
@@ -602,7 +646,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v7: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v8: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -631,7 +675,7 @@ def check_blend(blend, board, query, pending):
         meta["consensus_score"] = meta["score"]
         meta["score"] = 0.0
         meta["label"] = NO_SCORE_LABEL
-        meta["score_method"] = "claim-weighted v7"
+        meta["score_method"] = "claim-weighted v8"
         meta["explanation"] = ("Mostly advice, personal experience and general remarks. No specific research claims "
                                "were found to check, so no fact-check score is given.")
         meta.update({"claims_found": 0, "claims_checked": 0, "claims_supported": 0,
@@ -644,6 +688,8 @@ def check_blend(blend, board, query, pending):
 
     log.info("Checking %d statement(s)...", len(claims))
     report["claims"] = [check_one(c, clips) for c in claims]
+    for e in report["claims"]:
+        broaden_search(e, clips)
     recheck_with_pool(report["claims"])
     for c in report["claims"]:
         for k in [k for k in c if k.startswith("_")]:
@@ -690,7 +736,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v7"
+    meta["score_method"] = "claim-weighted v8"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
