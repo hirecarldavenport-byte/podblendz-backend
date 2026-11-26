@@ -233,6 +233,12 @@ def choose_board(query):
 # Timeline
 # ---------------------------------------------------------------------------
 
+# Spoken at the end of every blend, after the closing takeaway.  Same words every time.
+CLOSING_LINE = (
+    "Liked what you heard? Go deeper: the full episodes, when available, are linked below. This was PodBlendz, where podcast knowledge comes together."
+)
+
+
 def build_timeline(blend, query, dedupe=False):
     """Returns (clips, number_of_real_speaker_clips)."""
     os.makedirs("media", exist_ok=True)
@@ -340,6 +346,14 @@ def build_timeline(blend, query, dedupe=False):
             add_silence(int(step.get("duration", 0.5) * 1000))
 
     flush()
+
+    # Sign-off: points listeners to the full episodes, then the tagline
+    closing_audio = generate_tts(CLOSING_LINE, media_path("closing"))
+    if closing_audio:
+        add_silence(600)
+        add_audio(closing_audio)
+    else:
+        log.warning("The closing line could not be recorded, so this blend ends without a sign-off.")
     return clips, state["speaker_clips"]
 
 

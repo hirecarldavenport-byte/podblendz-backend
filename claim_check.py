@@ -168,6 +168,8 @@ def extract_claims(clips, query):
         "Label all of these advice, general_remark or opinion. "
         "SKIP fragments that only make sense with missing context (for example 'you will see a big reduction' without saying "
         "what causes it). "
+        "The quote must include the thing being measured and any condition the speaker attaches (for example 'if you are highly fit'), "
+        "so choose the 25 words that carry them. "
         "Never make a statement broader than what the speaker said: if the speaker describes their own experience, "
         "do not turn it into a claim about 'individuals' or 'people' in general. "
         "The standalone sentence must say no more than the quote says: one idea per statement, and never add a fact, cause or example that is not in the quote (do not join two claims with 'and'). "
@@ -176,7 +178,7 @@ def extract_claims(clips, query):
         "\"kind\": <one of causal_claim (the speaker says X causes or prevents Y), statistic (a number or rate), "
         "research_finding (the speaker reports what studies or experts found), definition, "
         "or opinion / personal_story / advice / general_remark for anything that should be skipped>, "
-        "\"search\": <3 to 6 plain keywords a medical librarian would search for>}]}. "
+        "\"search\": <3 to 6 plain keywords a medical librarian would search for, always including the disease or outcome the statement is about>}]}. "
         f"Return at most {MAX_CLAIMS} claims, the most specific and important first. "
         "Fewer is better than padding: return an empty list if nothing qualifies."
     )
@@ -209,24 +211,31 @@ def extract_claims(clips, query):
         if kind not in KIND_WEIGHT:
             kind = DEFAULT_KIND
         claims.append({"clip": n, "show": clip["show"], "claim": claim, "quote": quote,
-                       "kind": kind, "weight": KIND_WEIGHT[kind], "search": search})
+                       "kind": kind, "weight": KIND_WEIGHT[kind], "search": search, "topic": query})
         if len(claims) >= MAX_CLAIMS:
             break
-    return tighten_claims(claims), skipped
+    return tighten_claims(claims, by_n), skipped
 
 
-def tighten_claims(claims):
+def tighten_claims(claims, by_n=None):
     """Make each statement say only what its quote says (no extra facts joined on)."""
     if not claims:
         return claims
     system = (
         "For each item, compare the STATEMENT with the QUOTE. If the statement contains any fact, cause or example "
         "that the quote does not say, rewrite the statement so it says only what the quote says (keep the quote's "
-        "hedging, such as 'can' or 'is associated with'). If the quote says nothing checkable, set keep to false. "
+        "hedging, such as 'can' or 'is associated with'). Never drop the subject or a condition: the statement must say WHAT is "
+        "reduced, increased or measured (for example 'the risk of dementia', not just 'the risk') and for WHOM or under what "
+        "condition (for example 'people with high fitness'). Take them from the CLIP, never from outside knowledge. "
+        "If the quote says nothing checkable, set keep to false. "
         "Also, if two items state the same finding, keep only the one with the clearer quote and set keep to false for the other. "
         "Return JSON: {\"items\": [{\"id\": <number>, \"statement\": \"<rewritten or original>\", \"keep\": true|false}]}."
     )
-    listing = "\n".join(f"- id {i} | STATEMENT: {c['claim']} | QUOTE: {c['quote']}" for i, c in enumerate(claims))
+    def _clip_text(c):
+        clip = (by_n or {}).get(c.get("clip"))
+        return (clip["text"][:700] if clip else "")
+    listing = "\n".join(f"- id {i} | STATEMENT: {c['claim']} | QUOTE: {c['quote']} | CLIP: {_clip_text(c)}"
+                        for i, c in enumerate(claims))
     try:
         data = _chat_json(system, listing, model=VERIFY_MODEL)
     except Exception as exc:
@@ -376,6 +385,8 @@ def verify(claim, clip_results, paper_results):
         "A hedged statement ('is associated with', 'can increase', 'may') is supported by a finding of association. "
         "If the statement names a kind of evidence (clinical trials, randomized trials, a meta-analysis), the text must report that "
         "kind of evidence or a synthesis of it; an observational follow-up of one patient group does not support 'clinical trials show'. "
+        "The text must also be about the blend's topic: a finding about a different disease or outcome (for example diabetes, "
+        "when the topic is dementia) does not support the statement, even if the numbers match. "
         "The text must report the same outcome as the statement: a paper on mental disorders does not support a statement about dementia, "
         "and a paper on one disease does not support a statement about another. "
         "For a statistic or a trend (a number, a percentage, something rising or shrinking), the text must report that same measure "
@@ -392,7 +403,8 @@ def verify(claim, clip_results, paper_results):
         f"- id {i['id']} | relation: {i['relation']} | quote: \"{i['quote']}\" | full text: {i['full'][:ABSTRACT_CHARS]}"
         for i in items)
     try:
-        data = _chat_json(system, f"STATEMENT:\n{claim['claim']}\n\nITEMS:\n{listing}", model=VERIFY_MODEL)
+        topic_line = f"BLEND TOPIC (what the speaker was discussing): {claim.get('topic', '')}\n\n" if claim.get("topic") else ""
+        data = _chat_json(system, f"{topic_line}STATEMENT:\n{claim['claim']}\n\nITEMS:\n{listing}", model=VERIFY_MODEL)
     except Exception as exc:
         log.warning("Verification failed (%s); keeping nothing unverified.", exc)
         return [], []
@@ -474,10 +486,10 @@ def broaden_search(entry, clips):
     try:
         data = _chat_json(
             "You write PubMed searches. Given a statement from a podcast, write 2 different short searches (3 to 7 plain words each) "
-            "that a researcher would use to find a published study on the same finding. Name the topic, the exposure and the outcome. "
+            "that a researcher would use to find a published study on the same finding. Name the exposure and the outcome, and always include the disease or outcome from the blend topic. "
             "Do NOT include specific numbers, percentages or step counts. "
             "Return JSON: {\"queries\": [\"...\", \"...\"]}.",
-            f"STATEMENT: {entry['claim']}")
+            f"BLEND TOPIC: {entry.get('topic', '')}\nSTATEMENT: {entry['claim']}")
         queries = [str(q).strip() for q in (data.get("queries") or []) if str(q).strip()][:2]
         seen = {p["pmid"] for p in entry.get("_papers", [])}
         new = []
@@ -648,7 +660,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v9: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v10: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -677,7 +689,7 @@ def check_blend(blend, board, query, pending):
         meta["consensus_score"] = meta["score"]
         meta["score"] = 0.0
         meta["label"] = NO_SCORE_LABEL
-        meta["score_method"] = "claim-weighted v9"
+        meta["score_method"] = "claim-weighted v10"
         meta["explanation"] = ("Mostly advice, personal experience and general remarks. No specific research claims "
                                "were found to check, so no fact-check score is given.")
         meta.update({"claims_found": 0, "claims_checked": 0, "claims_supported": 0,
@@ -738,7 +750,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v9"
+    meta["score_method"] = "claim-weighted v10"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
