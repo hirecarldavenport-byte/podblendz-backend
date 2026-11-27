@@ -183,6 +183,12 @@ def extract_claims(clips, query):
         "Fewer is better than padding: return an empty list if nothing qualifies."
     )
     data = _chat_json(system, f"Topic of the blend: {query}\n\n{numbered}")
+    returned = data.get("claims") or []
+    log.info("Statement finder looked at %d clip(s) and returned %d item(s).", len(clips), len(returned))
+    if not returned:
+        for c in clips:
+            log.info("  Clip %d (%s, %d characters): %s", c["n"], pretty(c["show"]), len(c["text"]),
+                     c["text"][:140].replace("\n", " "))
     by_n = {c["n"]: c for c in clips}
     claims, seen, skipped = [], set(), 0
     for item in (data.get("claims") or []):
