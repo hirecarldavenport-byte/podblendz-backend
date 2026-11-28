@@ -77,6 +77,8 @@ OTHER_CLIP_CHARS = 500
 MAX_OTHER_CLIPS = 10
 ABSTRACT_CHARS = 1400
 PUBMED_RESULTS = 8
+WIDE_RESULTS = 15             # studies pulled per query in the wider search
+WIDE_MAX = 18                # most new studies judged in the wider search
 POOL_MAX = 12                # studies found for other statements that get a second look
 MIN_RELEVANCE = 0.85         # a paper must be at least this relevant to count (real matches score 1.0; near-misses about 0.8)
 POOL_MIN_RELEVANCE = 0.90    # support found only through the second look must clear a higher bar
@@ -282,9 +284,9 @@ def _params(extra):
     return params
 
 
-def pubmed_search(term):
+def pubmed_search(term, limit=None):
     r = requests.get(f"{EUTILS}/esearch.fcgi", timeout=20, params=_params(
-        {"db": "pubmed", "term": term, "retmax": PUBMED_RESULTS, "retmode": "json", "sort": "relevance"}))
+        {"db": "pubmed", "term": term, "retmax": limit or PUBMED_RESULTS, "retmode": "json", "sort": "relevance"}))
     r.raise_for_status()
     ids = (r.json().get("esearchresult") or {}).get("idlist") or []
     time.sleep(PAUSE)
@@ -427,6 +429,10 @@ def check_one(claim, clips):
     entry.update({"papers": [], "other_shows": [], "status": "unchecked", "note": "", "pubmed_ok": False})
     try:
         papers = pubmed_search(claim["search"])
+        words = claim["search"].split()
+        while not papers and len(words) > 2:     # PubMed wants every word to match; drop the last one and try again
+            words = words[:-1]
+            papers = pubmed_search(" ".join(words))
     except Exception as exc:                     # network down, PubMed busy...
         log.warning("PubMed lookup failed for %r: %s", claim["search"], exc)
         entry["note"] = f"PubMed lookup failed: {exc.__class__.__name__}"
@@ -503,14 +509,14 @@ def broaden_search(entry, clips):
         seen = {p["pmid"] for p in entry.get("_papers", [])}
         new = []
         for q in queries:
-            for p in pubmed_search(q):
+            for p in pubmed_search(q, limit=WIDE_RESULTS):
                 if p["pmid"] not in seen:
                     seen.add(p["pmid"])
                     new.append(p)
         if not new:
             return
         entry["_papers"] = entry.get("_papers", []) + new
-        _, found = judge(entry, [], new[:POOL_MAX])
+        _, found = judge(entry, [], new[:WIDE_MAX])
         _, found = verify(entry, [], found)
     except Exception as exc:
         log.warning("Wider search failed for %r: %s", entry["claim"][:60], exc)
@@ -669,7 +675,7 @@ def check_blend(blend, board, query, pending):
     """
     clips = speaker_clips(blend)
     report = {"query": query, "checked_at": datetime.now(timezone.utc).isoformat(),
-              "method": "claim_check v10: statements extracted from clips, checked against PubMed "
+              "method": "claim_check v11: statements extracted from clips, checked against PubMed "
                         "abstracts and the other shows in the blend",
               "claims": [], "error": None}
 
@@ -698,7 +704,7 @@ def check_blend(blend, board, query, pending):
         meta["consensus_score"] = meta["score"]
         meta["score"] = 0.0
         meta["label"] = NO_SCORE_LABEL
-        meta["score_method"] = "claim-weighted v10"
+        meta["score_method"] = "claim-weighted v11"
         meta["explanation"] = ("Mostly advice, personal experience and general remarks. No specific research claims "
                                "were found to check, so no fact-check score is given.")
         meta.update({"claims_found": 0, "claims_checked": 0, "claims_supported": 0,
@@ -759,7 +765,7 @@ def check_blend(blend, board, query, pending):
     meta["consensus_score"] = meta["score"]          # the old number: how many shows and clips there are
     meta["score"] = graded["score"]                   # what the site shows: the claim-weighted score
     meta["label"] = graded["label"]
-    meta["score_method"] = "claim-weighted v10"
+    meta["score_method"] = "claim-weighted v11"
     meta["explanation"] = explain(graded, report["claims"])
 
     counts = {k: sum(1 for c in report["claims"] if c["status"] == k) for k in STATUS_TEXT}
