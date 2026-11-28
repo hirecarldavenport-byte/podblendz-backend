@@ -161,8 +161,11 @@ def extract_claims(clips, query):
         "SKIP: personal stories and anecdotes (one person's experience), opinions, advice, general remarks "
         "(for example 'empathy is important', 'communication takes effort'), jokes, and anything vague. "
         "ALSO SKIP: metaphors and analogies (for example 'it is like a muscle'), universal truisms (for example "
-        "'most relationships have conflict'), coaching tips and how-to techniques about what to say or do, unless the speaker "
-        "cites research or specific data for them, and guesses or predictions the speaker hedges ('might', 'potentially', 'I think'). "
+        "'most relationships have conflict'), coaching tips and how-to techniques about what to say or do, and guesses or "
+        "predictions the speaker hedges ('might', 'potentially', 'I think'). "
+        "BUT a statement of what something does to the body, brain or health IS checkable, even when the speaker names no study "
+        "and even when it says 'can' or 'tends to' (for example 'cold exposure increases dopamine', 'exercise lowers dementia risk'): "
+        "the check is whether research supports it, not whether the speaker cited it. "
         "ALSO SKIP forecasts and predictions about the future (what 'might', 'could' or 'will' happen), and a speaker's own coined "
         "terms or frameworks (for example 'what I call the era of ...'). "
         "Label all of these advice, general_remark or opinion. "
@@ -180,7 +183,7 @@ def extract_claims(clips, query):
         "or opinion / personal_story / advice / general_remark for anything that should be skipped>, "
         "\"search\": <3 to 6 plain keywords a medical librarian would search for, always including the disease or outcome the statement is about>}]}. "
         f"Return at most {MAX_CLAIMS} claims, the most specific and important first. "
-        "Fewer is better than padding: return an empty list if nothing qualifies."
+        "Do not pad with weak items, but include every statement that fits the rules above. Return an empty list only if truly nothing qualifies."
     )
     data = _chat_json(system, f"Topic of the blend: {query}\n\n{numbered}")
     returned = data.get("claims") or []
