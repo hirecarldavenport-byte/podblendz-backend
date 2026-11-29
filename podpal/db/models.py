@@ -560,3 +560,40 @@ class AdEvent(Base):
     board = Column(String, nullable=True)
 
     page = Column(String, nullable=True)
+
+
+# =====================================
+# CREATOR SIGNUPS (from podblendz.com/join.html)
+# The handles they enter are saved into creator_socials,
+# and an account (private dashboard link) is made for them.
+# =====================================
+
+class CreatorSignup(Base):
+    __tablename__ = "creator_signups"
+
+    id = Column(String, primary_key=True)
+
+    created_at = Column(DateTime, index=True)
+
+    show_name = Column(String)
+
+    contact_name = Column(String, nullable=True)
+
+    email = Column(String, index=True)
+
+    rss_url = Column(String, nullable=True)
+
+    creator_name = Column(String, index=True)
+
+    plan = Column(String, default="free")
+
+    agreement_version = Column(String)
+
+    agreed_at = Column(DateTime)
+
+    account_id = Column(String, nullable=True)
+
+    # new | blended | paid | cancelled
+    status = Column(String, default="new")
+
+    notes = Column(Text, nullable=True)
