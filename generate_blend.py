@@ -145,6 +145,7 @@ SHOW_NAMES = {
     "short_wave": "NPR Short Wave",
     "dna_today": "DNA Today",
     "ologies": "Ologies",
+    "creating_a_life_worth_living": "Creating a Life Worth Living",
 }
 
 
@@ -493,7 +494,7 @@ def build_metadata(blend_id, query, blend, output_path, duration, speaker_clips,
 
     return {
         "id": blend_id,
-        "title": f"{query}: Shared Perspectives",
+        "title": query,
         "summary": f"A PodBlendz conversation about {query}.",
         "description": f"Generated blend exploring {query}.",
         "board": board,
@@ -618,6 +619,8 @@ def parse_args(argv):
     p.add_argument("--check-claims", action="store_true",
                    help="check the factual statements against PubMed and the other shows, "
                         "then score the blend (saves a report in media/)")
+    p.add_argument("--feature", action="append", metavar="SHOW_ID",
+                   help="require this show in the blend (repeatable); stops before any audio is made if it's missing")
     p.add_argument("--republish", metavar="JSON", help="re-send a saved metadata file")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
@@ -672,7 +675,7 @@ def main(argv=None):
 
     log.info("Building a blend for: %s", query)
     from scripts.build_blend import build_blend   # loads the search index, so only when building
-    blend = build_blend(query)
+    blend = build_blend(query, featured=args.feature)
     if not blend:
         log.error("No blend generated.")
         return 1
@@ -681,6 +684,24 @@ def main(argv=None):
     # A "shared perspectives" blend needs more than one voice.
     shows = distinct_creators(blend)
     log.info("Shows in this blend (%d): %s", len(shows), ", ".join(sorted(str(x) for x in shows if x)))
+    if args.feature:
+        def has_show(slug):
+            for st in blend:
+                if st.get("type") != "speaker":
+                    continue
+                hay = " ".join(str(st.get(k) or "") for k in
+                               ("podcast_id", "podcast_title", "audio_file", "source_file")).lower()
+                if slug.lower() in hay:
+                    return True
+            return False
+        missing = [f for f in args.feature if f not in shows and not has_show(f)]
+        if missing:
+            log.error("Featured show(s) not found in this blend: %s. Nothing was built or published. "
+                      "Check that their chunks are in the search index (add_chunks_to_faiss.py).",
+                      ", ".join(missing))
+            return 7
+        log.info("Featured show(s) present: %s", ", ".join(args.feature))
+
     if len(shows) < args.min_creators and not args.allow_thin:
         log.error("Only %d show(s) found, fewer than --min-creators %d. "
                   "Nothing was built or published. Use --allow-thin to override.",

@@ -45,6 +45,9 @@ SIMILARITY_FLOOR = 0.40     # search score below this is off-topic (measured on 
 TOP_BAND = 0.15             # ...and so is anything this far below the best match
 BRIDGE_AFTER_SECONDS = 150  # insert a short transition after this much audio with no narration
 SIMILAR_TEXT = 0.5          # clips whose wording overlaps this much count as repeats
+FEATURED_SEARCH_K = 3000    # with --feature, search deeper so the featured show's clips are found
+FEATURED_CANDIDATES = 12    # featured clips sent for scoring, ahead of everything else
+FEATURED_MIN = 3            # featured clips guaranteed a place (if they reach RELAXED_RELEVANCE)
 SCORE_WORKERS = 8
 SCORE_BATCH = 24
 
@@ -75,6 +78,16 @@ _FILLER = {"with", "the", "a", "of", "podcast", "show", "and"}
 
 def _tokens(slug):
     return {t for t in (slug or "").split("_") if t and t not in _FILLER}
+
+
+def matches_featured(clip, featured):
+    """True when the clip comes from one of the featured shows.  Checks every name
+    and path the clip carries, so a new show works before blend_helpers knows it."""
+    if not featured:
+        return False
+    hay = " ".join(str(clip.get(k) or "") for k in
+                   ("podcast_id", "podcast_title", "audio_file", "source_file")).lower()
+    return any(f.lower() in hay for f in featured)
 
 
 def is_excluded(clip, excluded):
@@ -427,8 +440,16 @@ def too_similar(text, chosen_shingles, threshold=SIMILAR_TEXT):
     return False
 
 
-def select_clips(scored, max_segments, max_total_seconds, min_relevance):
+def select_clips(scored, max_segments, max_total_seconds, min_relevance, featured=None):
     ranked = sorted(scored, key=lambda c: c["relevance"], reverse=True)
+
+    # Featured (Partner) shows first: their best clips get a guaranteed place
+    seeded = []
+    if featured:
+        fpool = [c for c in ranked if matches_featured(c, featured) and c["relevance"] >= RELAXED_RELEVANCE]
+        seeded = fpool[:min(FEATURED_MIN, MAX_PER_SOURCE)]
+        log.info("Featured clips that reached %d: %d (guaranteed: %d)",
+                 RELAXED_RELEVANCE, len(fpool), len(seeded))
 
     pool = [c for c in ranked if c["relevance"] >= min_relevance]
     if len(pool) < MIN_POOL:
@@ -438,7 +459,15 @@ def select_clips(scored, max_segments, max_total_seconds, min_relevance):
 
     selected, per_source, total = [], {}, 0.0
     chosen_shingles, repeats = [], 0
+    for clip in seeded:
+        selected.append(clip)
+        chosen_shingles.append(_shingles(clip["text"]))
+        src = source_of(clip)
+        per_source[src] = per_source.get(src, 0) + 1
+        total += clip["end"] - clip["start"]
     for clip in pool:
+        if any(clip is c for c in selected):
+            continue
         if len(selected) >= max_segments:
             break
         src = source_of(clip)
@@ -515,10 +544,10 @@ def add_bridges(selected, query):
 
 
 def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
-                max_total_seconds=MAX_TOTAL_SECONDS):
+                max_total_seconds=MAX_TOTAL_SECONDS, featured=None):
     log.info("Building blend: %s", query)
 
-    results = search(query, k=500) or []
+    results = search(query, k=FEATURED_SEARCH_K if featured else 500) or []
     if not results:
         log.error("No search results.")
         return []
@@ -533,9 +562,19 @@ def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
             log.error("Every search result came from an excluded show.")
             return []
 
+    featured_candidates = []
+    if featured:
+        feat = [r for r in results if matches_featured(r, featured)]
+        results = [r for r in results if not matches_featured(r, featured)][:500]
+        best = max((r.get("score") or 0 for r in feat), default=0)
+        featured_candidates, fstats = prefilter(feat, limit=FEATURED_CANDIDATES)
+        log.info("Featured %s: %d search hits (best score %.3f) | candidates: %d | removed: %s",
+                 featured, len(feat), best, len(featured_candidates), fstats)
+
     candidates, stats = prefilter(results)
     log.info("Search results: %d | candidates: %d | removed: %s",
              len(results), len(candidates), stats)
+    candidates = featured_candidates + candidates
     if not candidates:
         return []
 
@@ -543,7 +582,8 @@ def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
     scored = score_candidates(query, candidates, concepts, enough=max_segments * 3)
     log.info("Scored %d clips", len(scored))
 
-    selected, total = select_clips(scored, max_segments, max_total_seconds, min_relevance)
+    selected, total = select_clips(scored, max_segments, max_total_seconds, min_relevance,
+                                   featured=featured)
     if not selected:
         log.error("No clips were relevant enough.")
         return []

@@ -5,6 +5,7 @@ import requests
 import boto3
 import sqlite3
 import csv
+import argparse
 from botocore.exceptions import ClientError
 from collections import Counter, defaultdict
 
@@ -90,6 +91,49 @@ def get_ready_for_chunking():
     print(f"✅ Loaded {len(episodes)} ready episodes")
 
     return episodes
+
+def get_show_episodes(only, title_filters=None):
+    """Audio files in S3 for one show (raw_audio/<topic>/<only>/<id>.mp3)."""
+    print(f"🔍 Scanning S3 for {only} audio files...")
+    paginator = s3.get_paginator("list_objects_v2")
+    cur = conn.cursor()
+    episodes = []
+
+    for page in paginator.paginate(Bucket=S3_BUCKET, Prefix=S3_PREFIX):
+        for obj in page.get("Contents", []):
+            parts = obj["Key"].split("/")
+            if len(parts) < 4 or parts[2] != only or not parts[3].endswith(".mp3"):
+                continue
+            category, podcast, episode_id = parts[1], parts[2], parts[3][:-4]
+
+            title, published_at = None, None
+            try:
+                cur.execute("SELECT title, published_at FROM episodes WHERE id = ?", (episode_id,))
+                row = cur.fetchone()
+                if row:
+                    title, published_at = row
+            except sqlite3.Error:
+                pass
+            if not title:
+                head = s3.head_object(Bucket=S3_BUCKET, Key=obj["Key"])
+                title = head.get("Metadata", {}).get("title")
+
+            if title_filters and not any(f.lower() in (title or "").lower() for f in title_filters):
+                continue
+
+            episodes.append({
+                "episode_id": episode_id,
+                "audio_s3_key": obj["Key"],
+                "category": category,
+                "podcast": podcast,
+                "language": "en",
+                "title": title,
+                "published_at": published_at,
+            })
+
+    print(f"✅ Found {len(episodes)} audio files for {only}")
+    return episodes
+
 
 def get_all_episodes():
     print("🔍 Scanning S3 for audio files...")
@@ -230,7 +274,16 @@ def send_job(ep):
 # ✅ MAIN
 # --------------------------------------
 def main():
-    all_episodes = get_ready_for_chunking()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--only", help="Send jobs for just this show id (e.g. creating_a_life_worth_living)")
+    parser.add_argument("--match", action="append", help="Only episodes whose title contains this text (repeatable)")
+    parser.add_argument("--dry-run", action="store_true", help="List what would be sent; send nothing")
+    args = parser.parse_args()
+
+    if args.only:
+        all_episodes = get_show_episodes(args.only, args.match)
+    else:
+        all_episodes = get_ready_for_chunking()
 
     print("\n🔍 Filtering out already processed episodes...\n")
 
@@ -268,6 +321,20 @@ def main():
         print(f" - {p}: {c}")
 
     print(f"\n⚠️ Processing {len(new_episodes)} episodes...\n")
+
+    if args.dry_run:
+        for ep in new_episodes:
+            print(f"[DRY] {ep['podcast']} | {ep['episode_id']} | {ep['title']}")
+        print("\n[DRY] Nothing sent.")
+        conn.close()
+        return
+
+    if not args.only and len(new_episodes) > 10:
+        answer = input(f"Send {len(new_episodes)} paid RunPod jobs? Type yes to continue: ")
+        if answer.strip().lower() != "yes":
+            print("Stopped. Nothing sent.")
+            conn.close()
+            return
 
     for i, ep in enumerate(new_episodes, 1):
         print(f"\n👉 [{i}] {ep['episode_id']} ({ep['podcast']})")
