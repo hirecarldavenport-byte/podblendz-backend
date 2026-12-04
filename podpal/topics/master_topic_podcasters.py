@@ -61,6 +61,18 @@ TOP_PODCASTERS_BY_MASTER_TOPIC: Dict[str, List[CanonicalPodcaster]] = {
             "source_quality": "core",
         },
 
+        # PodBlendz Partner (Daniel Williams). Signed up Dec 2026.
+        {
+            "id": "creating_a_life_worth_living",
+            "name": "Creating a Life Worth Living",
+            "ingestible": True,
+            "primary_topic": "entrepreneurship",
+            "allow_cross_topic": True,
+            "feed_url": "https://api.substack.com/feed/podcast/6139345/s/456553.rss",
+            "media_access": "direct",
+            "source_quality": "core",
+        },
+
         {
             "id": "diary_of_a_ceo",
             "name": "The Diary Of A CEO",

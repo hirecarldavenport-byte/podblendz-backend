@@ -134,6 +134,7 @@ def ingest_feed(
     feed_url: str,
     *,
     dry_run: bool,
+    title_filters: Optional[list] = None,
 ):
     try:
         feed = feedparser.parse(feed_url)
@@ -146,6 +147,11 @@ def ingest_feed(
         return
 
     for entry in feed.entries:
+        if title_filters:
+            title_lc = extract_episode_title(entry).lower()
+            if not any(f.lower() in title_lc for f in title_filters):
+                continue
+
         audio_url = extract_audio_url(entry)
 
         if not audio_url:
@@ -236,10 +242,18 @@ def ingest_feed(
 # MAIN
 # =================================================
 
-def run(dry_run: bool = False):
+def run(dry_run: bool = False, only: Optional[str] = None, title_filters: Optional[list] = None):
     print("▶ Starting ingestion")
+    if only:
+        print(f"   Only show: {only}")
+    if title_filters:
+        print(f"   Only episodes whose title contains: {title_filters}")
 
+    matched = False
     for master_topic, podcaster in iter_ingestible_podcasters():
+        if only and podcaster["id"] != only:
+            continue
+        matched = True
         feed_url = podcaster.get("feed_url")
         media_access = podcaster.get("media_access")
 
@@ -259,11 +273,15 @@ def run(dry_run: bool = False):
                 podcaster_name=podcaster["name"],
                 feed_url=feed_url,
                 dry_run=dry_run,
+                title_filters=title_filters,
             )
         except Exception as exc:
             print(
                 f"❌ Failed {podcaster['id']}: {exc}"
             )
+
+    if only and not matched:
+        print(f"❌ No ingestible show with id '{only}' in the registry")
 
     print("✔ Done")
 
@@ -278,9 +296,18 @@ if __name__ == "__main__":
         "--dry-run",
         action="store_true",
     )
+    parser.add_argument(
+        "--only",
+        help="Ingest just this show id from the registry",
+    )
+    parser.add_argument(
+        "--match",
+        action="append",
+        help="Only episodes whose title contains this text (repeatable)",
+    )
     args = parser.parse_args()
 
-    run(dry_run=args.dry_run)
+    run(dry_run=args.dry_run, only=args.only, title_filters=args.match)
 
 
 
