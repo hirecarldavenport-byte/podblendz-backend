@@ -90,7 +90,10 @@ async def _tts_to_file(text, path):
 TTS_STATS = {"ok": 0, "failed": 0}
 
 
-TTS_RETRIES = 4              # the free voice service drops requests now and then
+TTS_RETRIES = 5              # the free voice service drops requests now and then
+# If the main voice keeps failing, try the same speaker's standard (non-multilingual)
+# version, which runs on a different, steadier back end and sounds nearly identical.
+FALLBACK_VOICES = ["en-US-AndrewNeural"]
 
 
 async def _tts_with_voice(text, path, voice):
@@ -99,19 +102,23 @@ async def _tts_with_voice(text, path, voice):
 
 def generate_tts(text, path):
     last = None
-    for attempt in range(1, TTS_RETRIES + 1):
+    plan = [(VOICE, a) for a in range(1, TTS_RETRIES + 1)] + \
+           [(v, a) for v in FALLBACK_VOICES for a in (1, 2, 3)]
+    for voice, attempt in plan:
         try:
-            asyncio.run(_tts_with_voice(text, path, VOICE))
+            asyncio.run(_tts_with_voice(text, path, voice))
             if os.path.exists(path) and os.path.getsize(path) > 0:
                 TTS_STATS["ok"] += 1
-                if attempt > 1:
+                if voice != VOICE:
+                    log.info("Narration recorded with backup voice %s", voice)
+                elif attempt > 1:
                     log.info("Narration recorded on try %d", attempt)
                 return path
         except Exception as exc:
             last = exc
-        time.sleep(1.5 * attempt)        # back off: 1.5 s, 3 s, 4.5 s...
+        time.sleep(2 * attempt)          # back off: 2 s, 4 s, 6 s...
     TTS_STATS["failed"] += 1
-    log.warning("Narration could not be recorded after %d tries (%s: %s)", TTS_RETRIES,
+    log.warning("Narration could not be recorded after %d tries (%s: %s)", len(plan),
                 type(last).__name__ if last else "empty file", str(last)[:120] if last else "")
     log.debug("TTS failure detail", exc_info=last is not None)
     return None
