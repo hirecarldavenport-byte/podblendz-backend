@@ -90,17 +90,31 @@ async def _tts_to_file(text, path):
 TTS_STATS = {"ok": 0, "failed": 0}
 
 
+TTS_RETRIES = 4              # the free voice service drops requests now and then
+
+
+async def _tts_with_voice(text, path, voice):
+    await edge_tts.Communicate(text=text, voice=voice).save(path)
+
+
 def generate_tts(text, path):
-    try:
-        asyncio.run(_tts_to_file(text, path))
-        TTS_STATS["ok"] += 1
-        return path
-    except Exception as exc:
-        TTS_STATS["failed"] += 1
-        # one short line per failure; the full trace only with -v
-        log.warning("Narration could not be recorded (%s: %s)", type(exc).__name__, str(exc)[:120])
-        log.debug("TTS failure detail", exc_info=True)
-        return None
+    last = None
+    for attempt in range(1, TTS_RETRIES + 1):
+        try:
+            asyncio.run(_tts_with_voice(text, path, VOICE))
+            if os.path.exists(path) and os.path.getsize(path) > 0:
+                TTS_STATS["ok"] += 1
+                if attempt > 1:
+                    log.info("Narration recorded on try %d", attempt)
+                return path
+        except Exception as exc:
+            last = exc
+        time.sleep(1.5 * attempt)        # back off: 1.5 s, 3 s, 4.5 s...
+    TTS_STATS["failed"] += 1
+    log.warning("Narration could not be recorded after %d tries (%s: %s)", TTS_RETRIES,
+                type(last).__name__ if last else "empty file", str(last)[:120] if last else "")
+    log.debug("TTS failure detail", exc_info=last is not None)
+    return None
 
 
 def create_silence(duration_ms, path):
@@ -721,6 +735,13 @@ def main(argv=None):
     clips, speaker_clips = build_timeline(blend, query, dedupe=args.dedupe)
     log.info("Timeline segments: %d (speaker clips: %d)", len(clips), speaker_clips)
     log.info("Narration lines recorded: %d, failed: %d", TTS_STATS["ok"], TTS_STATS["failed"])
+
+    if TTS_STATS["failed"] and TTS_STATS["ok"] and not args.allow_no_narration:
+        log.error("%d of %d narration lines could not be recorded, so some clips would play with "
+                  "no introduction. Nothing was built or published. Run it again (the voice service "
+                  "usually recovers), or use --allow-no-narration to build it anyway.",
+                  TTS_STATS["failed"], TTS_STATS["ok"] + TTS_STATS["failed"])
+        return 5
 
     if TTS_STATS["ok"] == 0 and not args.allow_no_narration:
         log.error("None of the narration could be recorded, so this blend would have no "
