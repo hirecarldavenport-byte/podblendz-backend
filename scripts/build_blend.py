@@ -163,9 +163,21 @@ _AD_PHRASES = [
     "betterhelp", "athletic greens", "shopify", "squarespace", "rocket money",
     "ziprecruiter",
 ]
+# Sponsors that Lex Fridman, Huberman and other big shows read often.
+# Whole-word match, so "hims" does not catch "himself".
+_SPONSOR_NAMES = [
+    "insidetracker", "inside tracker", "eight sleep", "8 sleep", "masterclass",
+    "expressvpn", "express vpn", "nordvpn", "magic spoon", "helix sleep",
+    "netsuite", "linode", "blinkist", "manscaped", "mint mobile", "cash app",
+    "hellofresh", "hello fresh", "factor meals", "liquid i.v.", "lmnt",
+    "roka", "thesis nootropics", "notion ai",
+    "babbel", "indeed.com", "hims", "ritual vitamins", "ag one",
+]
+
 # word-start match, so "ag1" no longer hides inside other words
 _AD_RE = re.compile(
     r"(?:\b(?:" + "|".join(re.escape(p) for p in _AD_PHRASES) + r")"
+    r"|\b(?:" + "|".join(re.escape(n) for n in _SPONSOR_NAMES) + r")(?!\w)"
     r"|\bag1\b|\.com\b|\bwww\.)",
     re.IGNORECASE,
 )
