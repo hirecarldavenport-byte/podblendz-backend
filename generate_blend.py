@@ -55,6 +55,8 @@ VOICE = "en-US-JennyNeural"
 LEAD_PADDING_MS = 4000
 TRAIL_PADDING_MS = 12000
 MIN_CLIP_MS = 15000
+REFINED_LEAD_MS = 250        # refined clips start on a sentence; a breath before it
+REFINED_TRAIL_MS = 700       # ...and end on one; let the last word ring out
 MAX_SEGMENTS = 65
 MERGE_GAP_MS = 3000          # clips from one episode join only if this close together
 WARN_MINUTES = 20
@@ -316,10 +318,15 @@ def build_timeline(blend, query, dedupe=False):
                     add_audio(tts)
                     add_silence(400)
 
-            start_ms = max(0, int(start * 1000) - LEAD_PADDING_MS)
-            end_ms = int(end * 1000) + TRAIL_PADDING_MS
-            if end_ms - start_ms < MIN_CLIP_MS:
-                end_ms += MIN_CLIP_MS
+            if step.get("refined"):
+                # edges already sit on sentence boundaries: just a breath either side
+                start_ms = max(0, int(start * 1000) - REFINED_LEAD_MS)
+                end_ms = int(end * 1000) + REFINED_TRAIL_MS
+            else:
+                start_ms = max(0, int(start * 1000) - LEAD_PADDING_MS)
+                end_ms = int(end * 1000) + TRAIL_PADDING_MS
+                if end_ms - start_ms < MIN_CLIP_MS:
+                    end_ms += MIN_CLIP_MS
 
             # Join with the previous clip only when they touch or overlap.  The old
             # rule stretched the first clip's end to the later clip's end, so two
@@ -621,6 +628,8 @@ def parse_args(argv):
                         "then score the blend (saves a report in media/)")
     p.add_argument("--feature", action="append", metavar="SHOW_ID",
                    help="require this show in the blend (repeatable); stops before any audio is made if it's missing")
+    p.add_argument("--no-refine", action="store_true",
+                   help="skip re-cutting clips on complete thoughts (old fixed padding)")
     p.add_argument("--republish", metavar="JSON", help="re-send a saved metadata file")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
@@ -675,7 +684,7 @@ def main(argv=None):
 
     log.info("Building a blend for: %s", query)
     from scripts.build_blend import build_blend   # loads the search index, so only when building
-    blend = build_blend(query, featured=args.feature)
+    blend = build_blend(query, featured=args.feature, refine=not args.no_refine)
     if not blend:
         log.error("No blend generated.")
         return 1

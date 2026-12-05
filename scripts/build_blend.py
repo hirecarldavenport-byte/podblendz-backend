@@ -510,6 +510,7 @@ def speaker_step(clip):
         "podcast_id": clip.get("podcast_id"),
         "podcast_title": clip.get("podcast_title"),
         "podcast_description": clip.get("podcast_description"),
+        "refined": clip.get("refined"),
     }
 
 
@@ -544,7 +545,7 @@ def add_bridges(selected, query):
 
 
 def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
-                max_total_seconds=MAX_TOTAL_SECONDS, featured=None):
+                max_total_seconds=MAX_TOTAL_SECONDS, featured=None, refine=True):
     log.info("Building blend: %s", query)
 
     results = search(query, k=FEATURED_SEARCH_K if featured else 500) or []
@@ -587,6 +588,14 @@ def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
     if not selected:
         log.error("No clips were relevant enough.")
         return []
+
+    if refine:
+        try:
+            from scripts.refine_clips import refine_selected
+            selected = refine_selected(query, selected, ask)
+            total = sum(c["end"] - c["start"] for c in selected)
+        except Exception as exc:
+            log.warning("Clip refining failed (%s); using the original cuts", exc)
 
     shows = {source_of(c) for c in selected}
     log.info("Selected %d clips from %d shows, %.0f seconds of source audio",
