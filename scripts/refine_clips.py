@@ -24,7 +24,7 @@ log = logging.getLogger("refine_clips")
 CHUNK_DIR = Path("chunked_segments")
 CONTEXT_SECONDS = 45
 MIN_SECONDS = 15
-MAX_SECONDS = 90
+MAX_SECONDS = 75
 WORKERS = 8
 _AUDIO_RE = re.compile(r"raw_audio/([^/]+)/([^/]+)/([^/?#]+)\.mp3")
 _END_RE = re.compile(r"[.?!][\"')\]]*\s*$")
@@ -76,7 +76,7 @@ Choose the first and last line of ONE complete thought on the question:
 - start where the speaker begins making the point (not mid-sentence, not on "and", "so", "but" unless it starts the point)
 - end where the point is finished, on a complete sentence (not trailing off, not starting a new topic)
 - it should make sense on its own to someone who missed the conversation
-- aim for 20 to 75 seconds
+- aim for 20 to 50 seconds; shorter is better if the thought is complete
 
 Reply with JSON only: {{"first": <number>, "last": <number>}}"""
     raw = ask(prompt)

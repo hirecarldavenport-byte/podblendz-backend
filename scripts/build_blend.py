@@ -594,6 +594,19 @@ def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
             from scripts.refine_clips import refine_selected
             selected = refine_selected(query, selected, ask)
             total = sum(c["end"] - c["start"] for c in selected)
+            # whole thoughts run longer; drop the weakest clips (last in the list,
+            # never the featured ones at the front) until the blend fits the cap again
+            dropped = 0
+            while total > max_total_seconds and len(selected) > MIN_POOL:
+                idx = next((k for k in range(len(selected) - 1, -1, -1)
+                            if not matches_featured(selected[k], featured)), None)
+                if idx is None:
+                    break
+                total -= selected[idx]["end"] - selected[idx]["start"]
+                selected.pop(idx)
+                dropped += 1
+            if dropped:
+                log.info("Dropped %d weakest clip(s) to keep the blend under %d seconds", dropped, max_total_seconds)
         except Exception as exc:
             log.warning("Clip refining failed (%s); using the original cuts", exc)
 
