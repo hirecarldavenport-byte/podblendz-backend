@@ -649,6 +649,8 @@ def parse_args(argv):
                         "then score the blend (saves a report in media/)")
     p.add_argument("--feature", action="append", metavar="SHOW_ID",
                    help="require this show in the blend (repeatable); stops before any audio is made if it's missing")
+    p.add_argument("--board", metavar="NAME",
+                   help='set the board yourself, e.g. --board "Brain Health" (skips the automatic pick)')
     p.add_argument("--no-refine", action="store_true",
                    help="skip re-cutting clips on complete thoughts (old fixed padding)")
     p.add_argument("--republish", metavar="JSON", help="re-send a saved metadata file")
@@ -764,11 +766,11 @@ def main(argv=None):
         log.warning("This blend is %.1f minutes long (over %d). Check the clips.",
                     duration / 60000, WARN_MINUTES)
 
-    confidence, board = None, None
+    confidence, board = None, args.board
     if args.check_claims:
         try:
             import claim_check
-            board = choose_board(query)
+            board = board or choose_board(query)
             pending = compute_confidence(blend, collect_sources(blend)[0], board)
             confidence, claim_report = claim_check.check_blend(blend, board, query, pending)
             report_file = claim_check.save_report(claim_report, blend_id)
