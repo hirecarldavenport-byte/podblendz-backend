@@ -50,7 +50,7 @@ PUBLISH_URL = os.environ.get("PODBLENDZ_PUBLISH_URL", "https://api.podblendz.com
 BLENDS_URL = os.environ.get("PODBLENDZ_BLENDS_URL", "https://api.podblendz.com/blends")
 DB_PATH = "podblendz.db"
 AUDIO_BUCKET = os.environ.get("PODBLENDZ_AUDIO_BUCKET", "podblendz-episode-audio")
-VOICE = "en-US-JennyNeural"
+VOICE = "en-US-AndrewMultilingualNeural"   # chosen Dec 2026; same voice exists in official Azure Speech
 
 LEAD_PADDING_MS = 4000
 TRAIL_PADDING_MS = 12000
