@@ -166,7 +166,7 @@ _AD_PHRASES = [
 # Sponsors that Lex Fridman, Huberman and other big shows read often.
 # Whole-word match, so "hims" does not catch "himself".
 _SPONSOR_NAMES = [
-    "insidetracker", "inside tracker", "eight sleep", "8 sleep", "masterclass",
+    "insidetracker", "inside tracker", "insight tracker", "inside-tracker", "eight sleep", "8 sleep", "masterclass",
     "expressvpn", "express vpn", "nordvpn", "magic spoon", "helix sleep",
     "netsuite", "linode", "blinkist", "manscaped", "mint mobile", "cash app",
     "hellofresh", "hello fresh", "factor meals", "liquid i.v.", "lmnt",
@@ -605,6 +605,13 @@ def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
         try:
             from scripts.refine_clips import refine_selected
             selected = refine_selected(query, selected, ask)
+            # widening a clip to whole sentences can pull in a sponsor read that sat
+            # next to it, so check the ad filter again on the refined text
+            before = len(selected)
+            selected = [c for c in selected
+                        if matches_featured(c, featured) or not is_ad(c.get("text"))]
+            if len(selected) < before:
+                log.info("Removed %d clip(s) that became ads after refining", before - len(selected))
             total = sum(c["end"] - c["start"] for c in selected)
             # whole thoughts run longer; drop the weakest clips (last in the list,
             # never the featured ones at the front) until the blend fits the cap again
