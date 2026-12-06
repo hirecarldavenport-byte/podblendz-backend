@@ -638,6 +638,14 @@ def _status_of(item):
     return "no_source"
 
 
+# statistics and research findings are facts, not opinions: never relabel those
+_FACT_KINDS = {"statistic", "research_finding", "study", "number", "data"}
+
+
+def _is_factual(item):
+    return str(item.get("kind") or "").strip().lower() in _FACT_KINDS
+
+
 def public_claims(blend_id, report, board=None):
     """Turn the raw claim report into the shape community-feed.html reads:
     blend_id, label, score, explanation, checked_at, method, statements[]."""
@@ -663,7 +671,7 @@ def public_claims(blend_id, report, board=None):
             "statement": item.get("claim") or item.get("statement") or "",
             "show": pretty_show(item.get("show") or ""),
             "quote": item.get("quote") or "",
-            "status": (OPINION_STATUS if opinion and _status_of(item) in
+            "status": (OPINION_STATUS if opinion and not _is_factual(item) and _status_of(item) in
                        ("no_source", "unchecked", "other_shows_only") else _status_of(item)),
             "papers": [{
                 "relation": p.get("relation") or "supports",
