@@ -1,0 +1,2424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PodBlendz Community</title>
+<meta name="description" content="Real conversations. Deeper perspectives. Discover, discuss, and extend podcast ideas on PodBlendz.">
+<meta name="theme-color" content="#050505">
+
+<!-- Share previews -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PodBlendz">
+<meta property="og:title" content="PodBlendz Community">
+<meta property="og:description" content="Where podcast knowledge comes together. Join the conversation.">
+<meta property="og:url" content="https://www.podblendz.com/community-feed.html">
+<!-- Add a 1200x630 image and uncomment:
+<meta property="og:image" content="https://www.podblendz.com/images/og-community.png">
+-->
+<meta name="twitter:card" content="summary_large_image">
+
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🎧%3C/text%3E%3C/svg%3E">
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+
+:root{
+  --bg:#050505;
+  --card:#0d0d0d;
+  --card2:#141414;
+  --line:rgba(255,255,255,.09);
+  --orange:#ff6a00;
+  --muted:rgba(255,255,255,.6);
+}
+
+body{
+  background:var(--bg);
+  color:#fff;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+}
+
+button{font-family:inherit}
+
+/* ============ LAYOUT ============ */
+.layout{
+  display:grid;
+  grid-template-columns:220px minmax(0,1fr) 320px;
+  min-height:100vh;
+}
+
+/* ============ LEFT SIDEBAR ============ */
+.sidebar{
+  padding:24px;
+  border-right:1px solid var(--line);
+}
+.logo{font-size:17px;margin-bottom:8px}
+.logo span{color:var(--orange)}
+.tagline{color:var(--muted);font-size:.8rem}
+
+.section-title{
+  margin-top:36px;
+  margin-bottom:14px;
+  font-size:.8rem;
+  text-transform:uppercase;
+  opacity:.6;
+}
+.topic{margin-bottom:12px;color:#ddd}
+.topic.clickable{cursor:pointer;transition:.2s}
+.topic.clickable:hover{color:var(--orange);padding-left:6px}
+
+/* ============ MAIN ============ */
+.main{padding:24px;min-width:0}
+
+/* app header (logo row, mobile look) */
+.app-header{
+  display:none;
+  align-items:center;
+  justify-content:space-between;
+  margin-bottom:14px;
+}
+.brand{display:flex;align-items:center;gap:10px}
+.brand-icon{font-size:2rem}
+.brand-name{font-size:1.9rem;font-weight:800;line-height:1}
+.brand-name span{color:var(--orange)}
+.brand-tag{color:var(--muted);font-size:.8rem;margin-top:2px}
+.header-actions{display:flex;align-items:center;gap:12px}
+.icon-btn{
+  position:relative;
+  width:46px;height:46px;
+  border-radius:50%;
+  background:var(--card2);
+  border:1px solid var(--line);
+  color:#fff;
+  font-size:1.1rem;
+  cursor:pointer;
+}
+.icon-btn .dot{
+  position:absolute;top:10px;right:11px;
+  width:9px;height:9px;border-radius:50%;
+  background:var(--orange);
+}
+.avatar{
+  width:48px;height:48px;border-radius:50%;
+  background:linear-gradient(135deg,#ff6a00,#8a3ffc);
+  display:flex;align-items:center;justify-content:center;
+  font-weight:700;border:2px solid rgba(255,255,255,.25);
+}
+
+.page-title{font-size:2.3rem;font-weight:800;margin-bottom:4px}
+.subtitle{color:var(--muted);margin-bottom:22px}
+
+/* stats */
+.stats{
+  display:grid;
+  grid-template-columns:repeat(3,1fr);
+  gap:12px;
+  margin-bottom:18px;
+}
+.stat{
+  display:flex;align-items:center;gap:12px;
+  background:var(--card);
+  border:1px solid var(--line);
+  border-radius:18px;
+  padding:14px;
+}
+.player-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.upnext{margin-top:14px;padding:14px 16px;border:1px solid rgba(255,106,0,.45);border-radius:14px;background:rgba(255,106,0,.07)}
+.upnext[hidden]{display:none}
+.upnext-head{display:flex;justify-content:space-between;gap:10px;font-size:.8rem;font-weight:700;color:var(--orange)}
+.upnext-title{display:block;margin:6px 0 2px;font-size:1rem}
+.upnext-sub{color:var(--muted);font-size:.85rem}
+.upnext-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}
+.upnext-actions .act-btn{padding:8px 14px;font-size:.88rem}
+.player-actions .act-btn{padding:9px 16px;font-size:.9rem}
+.stat.link{cursor:pointer;transition:.2s}
+.stat.link:hover,.stat.link:focus-visible{border-color:var(--orange);transform:translateY(-2px);outline:none}
+.stat-icon{
+  width:44px;height:44px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  font-size:1.2rem;flex-shrink:0;
+}
+.stat-icon.green{background:rgba(46,204,113,.15)}
+.stat-icon.purple{background:rgba(138,99,255,.18)}
+.stat-icon.orange{background:rgba(255,106,0,.18)}
+.stat-num{font-size:1.4rem;font-weight:800;line-height:1.1}
+.stat-label{color:var(--muted);font-size:.8rem;line-height:1.25}
+
+/* search row */
+.searchrow{display:flex;gap:12px;margin-bottom:26px}
+.search-wrap{
+  position:relative;
+  flex:1;
+  display:flex;align-items:center;gap:10px;
+  background:#0f0f0f;
+  border:1px solid rgba(255,255,255,.14);
+  border-radius:16px;
+  padding:0 16px;
+}
+.search-wrap:focus-within{
+  border-color:var(--orange);
+  box-shadow:0 0 0 3px rgba(255,106,0,.15);
+}
+.search{
+  flex:1;background:none;border:none;color:#fff;
+  padding:15px 0;font-size:1rem;outline:none;
+}
+.filter-btn{
+  width:56px;border-radius:16px;
+  background:#0f0f0f;border:1px solid rgba(255,255,255,.14);
+  color:#fff;font-size:1.2rem;cursor:pointer;
+}
+
+/* ---- settings menu ---- */
+.settings-wrap{position:relative;display:flex}
+.filter-btn{
+  position:relative;
+  transition:border-color .2s, box-shadow .2s, background .25s;
+}
+.filter-btn .gear{display:inline-block;transition:transform .4s cubic-bezier(.3,1.4,.5,1)}
+.filter-btn:hover{border-color:var(--orange);box-shadow:0 0 0 3px rgba(255,106,0,.15)}
+.filter-btn:hover .gear{transform:rotate(45deg)}
+.filter-btn[aria-expanded="true"]{
+  background:linear-gradient(135deg,#ff6a00,#ff9a3c);
+  border-color:transparent;
+  box-shadow:0 6px 20px rgba(255,106,0,.35);
+}
+.filter-btn[aria-expanded="true"] .gear{transform:rotate(90deg)}
+
+.settings-menu{
+  display:none;position:absolute;right:0;top:calc(100% + 10px);z-index:700;
+  width:290px;background:#111;border:1px solid var(--line);border-radius:18px;
+  padding:8px;box-shadow:0 18px 50px rgba(0,0,0,.7);
+}
+.settings-menu.open{display:block}
+.settings-head{padding:10px 12px 12px;border-bottom:1px solid var(--line);margin-bottom:6px}
+.settings-head b{display:block;font-size:.95rem}
+.settings-head span{color:var(--muted);font-size:.82rem}
+.settings-item{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  width:100%;background:none;border:none;color:#fff;text-align:left;
+  padding:12px;border-radius:12px;cursor:pointer;font-size:.95rem;text-decoration:none;
+}
+.settings-item:hover{background:#1b1b1b}
+.settings-item small{display:block;color:var(--muted);font-size:.78rem;margin-top:2px}
+.settings-item.danger{color:#ff8a80}
+.switch{
+  flex:none;width:42px;height:24px;border-radius:999px;background:#333;
+  position:relative;transition:background .2s;
+}
+.switch::after{
+  content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;
+  border-radius:50%;background:#fff;transition:transform .2s;
+}
+.switch.on{background:var(--orange)}
+.switch.on::after{transform:translateX(18px)}
+@media(prefers-reduced-motion:reduce){
+  .filter-btn,.filter-btn .gear,.switch,.switch::after{transition:none}
+}
+.new-post-btn{
+  background:var(--orange);color:#fff;border:none;
+  padding:0 24px;border-radius:999px;cursor:pointer;font-weight:600;
+}
+
+/* search suggestions */
+.search-results{
+  display:none;
+  position:absolute;
+  left:0;right:0;top:calc(100% + 8px);
+  background:#101010;
+  border:1px solid rgba(255,255,255,.14);
+  border-radius:16px;
+  overflow:hidden;
+  z-index:800;
+  box-shadow:0 12px 32px rgba(0,0,0,.6);
+  max-height:70vh;
+  overflow-y:auto;
+}
+.sr-item{
+  padding:12px 16px;
+  cursor:pointer;
+  border-bottom:1px solid var(--line);
+}
+.sr-item:last-child{border-bottom:none}
+.sr-item.active,.sr-item:hover{background:#1a1a1a}
+.sr-title{font-size:.98rem;line-height:1.3}
+.sr-title mark{background:none;color:var(--orange);font-weight:700}
+.sr-meta{color:var(--muted);font-size:.78rem;margin-top:4px}
+.sr-empty{padding:14px 16px;color:var(--muted);font-size:.9rem}
+.sr-head{padding:10px 16px 6px;color:var(--muted);font-size:.72rem;text-transform:uppercase;letter-spacing:.08em}
+.sr-more{padding:12px 16px;color:var(--orange);cursor:pointer;font-weight:600;text-align:center;border-top:1px solid var(--line)}
+.sr-more:hover{background:#1a1a1a}
+.dna-empty{color:var(--muted);font-size:.9rem}
+.join-btn{background:var(--card2);border:1px solid var(--line);color:#fff;border-radius:999px;padding:10px 18px;margin-top:16px;cursor:pointer}
+.join-btn:hover{border-color:var(--orange)}
+
+/* mobile board chips */
+.board-row{
+  display:none;
+  gap:10px;
+  overflow-x:auto;
+  margin-bottom:22px;
+  padding-bottom:4px;
+  scrollbar-width:none;
+}
+.board-row::-webkit-scrollbar{display:none}
+.board-chip{
+  background:var(--card2);
+  border:1px solid var(--line);
+  color:#fff;
+  padding:9px 16px;
+  border-radius:999px;
+  white-space:nowrap;
+  cursor:pointer;
+  font-size:.95rem;
+}
+.board-chip:active{border-color:var(--orange)}
+
+/* loading + error states */
+.skeleton{
+  height:64px;
+  border-radius:12px;
+  margin-bottom:10px;
+  background:linear-gradient(90deg,#161616 25%,#222 50%,#161616 75%);
+  background-size:200% 100%;
+  animation:shimmer 1.3s infinite;
+}
+@keyframes shimmer{
+  0%{background-position:200% 0}
+  100%{background-position:-200% 0}
+}
+.state-msg{color:var(--muted);font-size:.9rem;padding:8px 0}
+.state-msg button{
+  background:none;border:none;color:var(--orange);
+  cursor:pointer;font-size:.9rem;text-decoration:underline;
+}
+
+/* section heading */
+.section-head{
+  display:flex;justify-content:space-between;align-items:center;
+  margin-bottom:16px;
+}
+.section-head h2{font-size:1.5rem;display:flex;align-items:center;gap:10px}
+.see-all{color:var(--muted);cursor:pointer;font-size:.95rem}
+
+/* ============ TRENDING CARDS ============ */
+.trend-card{
+  background:var(--card);
+  border:1px solid var(--line);
+  border-radius:20px;
+  padding:18px;
+  margin-bottom:18px;
+}
+.trend-top{
+  display:flex;justify-content:space-between;align-items:center;
+  margin-bottom:14px;
+}
+.pill{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:7px 14px;border-radius:999px;
+  font-size:.95rem;border:1px solid;
+}
+.pill.blue{color:#5aa8ff;background:rgba(60,120,255,.12);border-color:rgba(90,168,255,.35)}
+.pill.pink{color:#ff6b9a;background:rgba(255,80,130,.12);border-color:rgba(255,107,154,.35)}
+.pill.gold{color:#ffb84d;background:rgba(255,170,60,.12);border-color:rgba(255,184,77,.35)}
+.pill.purple{color:#b48cff;background:rgba(150,100,255,.12);border-color:rgba(180,140,255,.35)}
+
+.badge{font-size:.9rem;font-weight:600}
+.badge.trending{color:var(--orange)}
+.badge.popular{color:#2ecc71}
+.badge.new{color:#4d9bff}
+
+.trend-title{font-size:1.3rem;font-weight:700;margin-bottom:14px;line-height:1.25;overflow-wrap:anywhere}
+
+.trend-stats{
+  display:grid;grid-template-columns:repeat(3,1fr);
+  gap:8px;margin-bottom:16px;
+}
+.tstat{display:flex;align-items:center;gap:10px}
+.tstat-icon{font-size:1.2rem;opacity:.85}
+.tstat b{display:block;font-size:1.05rem}
+.tstat small{color:var(--muted);font-size:.78rem;line-height:1.2;display:block}
+
+.insight{
+  border-radius:14px;padding:14px 16px;margin-bottom:16px;border:1px solid;
+}
+.insight.blue{background:linear-gradient(135deg,rgba(20,60,130,.55),rgba(10,30,70,.5));border-color:rgba(90,168,255,.35)}
+.insight.purple{background:linear-gradient(135deg,rgba(80,40,140,.5),rgba(40,20,80,.5));border-color:rgba(180,140,255,.35)}
+.insight.gold{background:linear-gradient(135deg,rgba(120,70,10,.45),rgba(60,35,5,.5));border-color:rgba(255,184,77,.35)}
+.insight-label{
+  font-size:.78rem;font-weight:700;letter-spacing:.08em;
+  text-transform:uppercase;margin-bottom:8px;
+}
+.insight.blue .insight-label{color:#5aa8ff}
+.insight.purple .insight-label{color:#b48cff}
+.insight.gold .insight-label{color:#ffb84d}
+.insight-text{font-size:1.05rem;line-height:1.45;overflow-wrap:anywhere}
+
+.voices-label{color:var(--muted);font-size:.85rem;margin-bottom:10px}
+.voices{display:flex;flex-wrap:wrap;align-items:center;gap:14px;margin-bottom:16px}
+.voice{display:flex;align-items:center;gap:8px;font-size:.9rem;color:#ddd;text-decoration:none}
+a.voice{cursor:pointer;transition:.2s}
+a.voice:hover{color:var(--orange)}
+a.voice:hover .voice-avatar{border-color:var(--orange)}
+a.more-chip{text-decoration:none;cursor:pointer}
+a.more-chip:hover{color:var(--orange)}
+.voice-avatar{
+  width:36px;height:36px;border-radius:50%;
+  background:linear-gradient(135deg,#444,#222);
+  border:1px solid rgba(255,255,255,.2);
+  display:flex;align-items:center;justify-content:center;
+  font-size:.75rem;font-weight:700;
+}
+.more-chip{
+  background:var(--card2);border-radius:999px;
+  padding:8px 14px;font-size:.85rem;color:#ddd;
+}
+
+.card-actions{display:flex;gap:10px;align-items:stretch}
+.act-btn{
+  display:flex;align-items:center;gap:8px;
+  background:var(--card2);
+  border:1px solid var(--line);
+  color:#fff;border-radius:999px;
+  padding:11px 16px;cursor:pointer;font-size:.95rem;
+}
+.act-btn.liked{border-color:#ff3b5c}
+.act-btn.listen{flex:1;justify-content:space-between}
+.act-btn.listen span{display:flex;align-items:center;gap:8px}
+.act-btn.saved{border-color:var(--orange);color:var(--orange)}
+
+.insight.pink{background:linear-gradient(135deg,rgba(130,30,70,.5),rgba(70,15,40,.5));border-color:rgba(255,107,154,.35)}
+.insight.pink .insight-label{color:#ff6b9a}
+.insight-foot{color:var(--muted);font-size:.78rem;margin-top:10px}
+.insight-foot b{color:#fff;font-weight:600}
+
+/* ============ GENERIC POSTS ============ */
+.post{
+  background:var(--card);
+  border:1px solid var(--line);
+  border-radius:20px;
+  padding:18px;
+  margin-bottom:18px;
+}
+.featured-label{
+  color:var(--orange);font-weight:700;margin-bottom:12px;
+  text-transform:uppercase;letter-spacing:.08em;font-size:.75rem;
+}
+.post-user{font-weight:700}
+.post-time{opacity:.5;font-size:.9rem}
+.post-content{line-height:1.7}
+
+.blend-preview{
+  background:linear-gradient(135deg,rgba(255,106,0,.14),rgba(255,106,0,.02));
+  border:1px solid rgba(255,106,0,.25);
+  border-radius:18px;margin-top:12px;padding:16px;cursor:pointer;
+}
+.blend-preview h4{margin-bottom:8px;font-size:1.15rem;line-height:1.3}
+.blend-preview p{opacity:.7}
+
+/* ---- confidence badge ---- */
+.conf{display:inline-flex;align-items:center;gap:5px;font-size:.72rem;font-weight:700;
+  letter-spacing:.04em;padding:3px 10px;border-radius:999px;border:1px solid;white-space:nowrap}
+.conf.c-corroborated{color:#3ddc97;background:rgba(61,220,151,.12);border-color:rgba(61,220,151,.4)}
+.conf.c-supported{color:#5aa8ff;background:rgba(90,168,255,.12);border-color:rgba(90,168,255,.4)}
+.conf.c-emerging{color:#ffb84d;background:rgba(255,184,77,.12);border-color:rgba(255,184,77,.4)}
+.conf.c-contested{color:#ff6b6b;background:rgba(255,107,107,.12);border-color:rgba(255,107,107,.4)}
+.conf.c-unverified{color:#999;background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.15)}
+.conf.c-perspectives{color:#c9a7ff;background:rgba(201,167,255,.12);border-color:rgba(201,167,255,.4)}
+.conf.c-pending{color:#999;background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.12);font-weight:600}
+.claims{margin-top:10px;border:1px solid rgba(255,255,255,.08);border-radius:14px;background:#0d0d0d}
+.claims>summary{cursor:pointer;padding:10px 14px;font-weight:600;font-size:.9rem;color:#ddd;list-style:none}
+.claims>summary::-webkit-details-marker{display:none}
+.claims>summary::before{content:"\25B8";display:inline-block;margin-right:8px;color:#ff6a00;transition:transform .15s}
+.claims[open]>summary::before{transform:rotate(90deg)}
+.claims-body{padding:0 14px 14px}
+.claims-explain{color:rgba(255,255,255,.75);font-size:.88rem;line-height:1.5;margin-bottom:12px}
+.claim{padding:12px;margin-top:10px;background:#181818;border-radius:12px;border-left:4px solid rgba(255,255,255,.2)}
+.claim.s-supported{border-left-color:#5aa8ff}
+.claim.s-other_shows_only{border-left-color:#ffb84d}
+.claim.s-no_source,.claim.s-unchecked{border-left-color:#777}
+.claim.s-disputed{border-left-color:#ff6b6b}
+.claim-status{font-size:.75rem;font-weight:700;color:rgba(255,255,255,.65);margin-bottom:4px}
+.claim-text{font-weight:600;line-height:1.4}
+.claim-said{margin-top:6px;font-size:.85rem;color:rgba(255,255,255,.6);font-style:italic}
+.claim-ev{margin-top:8px;font-size:.82rem;line-height:1.45;color:rgba(255,255,255,.7)}
+.claim-ev a{color:#ff6a00;text-decoration:none}
+.claim-ev a:hover{text-decoration:underline}
+.eps{margin-top:12px}
+.eps-label{font-size:.75rem;font-weight:700;color:#ff6a00;letter-spacing:.04em;margin-bottom:6px}
+.ep{padding:10px 12px;margin-top:6px;background:#181818;border:1px solid rgba(255,255,255,.08);border-radius:12px;line-height:1.35}
+.ep-show{font-size:.78rem;opacity:.6}
+.ep-title{font-size:.92rem;color:#eee;margin-top:2px}
+.ep-find{display:inline-block;margin-top:6px;font-size:.85rem;font-weight:600;color:#cfa85c;text-decoration:none}
+.ep-find:hover{text-decoration:underline}
+/* partners, full-episode card, comment guide, tagging */
+.ep.partner{border-color:rgba(255,106,0,.45);background:linear-gradient(135deg,rgba(255,106,0,.10),#181818)}
+.p-badge{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;font-size:.7rem;font-weight:700;color:#ff9a3c;background:rgba(255,106,0,.14);border:1px solid rgba(255,106,0,.4)}
+.ep-links{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:6px}
+.ep-links .ep-find{margin-top:0}
+.ep-tell{background:none;border:none;padding:0;font-size:.85rem;font-weight:600;color:#9ec5ff;cursor:pointer}
+.ep-tell:hover{text-decoration:underline}
+.fullep-title{font-size:1.05rem;font-weight:700;margin:6px 0 4px}
+.fullep-list .ep{margin-top:8px}
+.tagrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:.82rem;color:var(--muted)}
+.tagrow.flash .tagchip{border-color:var(--orange)}
+.tagchip{background:#181818;border:1px solid var(--line);color:#fff;border-radius:999px;padding:6px 12px;font-size:.82rem;cursor:pointer}
+.tagchip:hover{border-color:var(--orange)}
+.cg-back{position:fixed;inset:0;z-index:9000;background:rgba(0,0,0,.72);display:flex;align-items:flex-end;justify-content:center;padding:16px}
+@media(min-width:700px){.cg-back{align-items:center}}
+.cg{width:100%;max-width:440px;background:#111;border:1px solid rgba(255,106,0,.4);border-radius:22px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.7)}
+.cg h3{font-size:1.25rem;margin-bottom:6px}
+.cg p{color:var(--muted);font-size:.9rem;line-height:1.45}
+.cg ol{margin:14px 0 4px 20px;line-height:1.6;font-size:.95rem}
+.cg ol li{margin-bottom:6px}
+.cg-example{margin-top:10px;padding:10px 12px;background:#181818;border-radius:12px;font-size:.88rem;color:#ddd}
+.cg-example b{color:var(--orange)}
+.cg-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.cg-never{background:none;border:none;color:var(--muted);font-size:.82rem;text-decoration:underline;cursor:pointer;margin-top:12px}
+.claims-note{margin-top:12px;font-size:.78rem;color:rgba(255,255,255,.5);line-height:1.5}
+.tag{
+  background:#181818;border:1px solid var(--line);
+  padding:8px 12px;border-radius:999px;cursor:pointer;font-size:.9rem;
+}
+audio{width:100%;margin-top:14px}
+
+.comment{
+  padding:12px;margin-top:8px;background:#181818;border-radius:12px;
+}
+.comment small{display:block;color:#777;margin-top:2px;font-size:.8rem}
+.comment .reply{margin-top:10px;color:var(--orange);cursor:pointer;font-size:.9rem}
+
+#replyTarget{color:var(--orange);margin:12px 0 4px;font-size:.9rem}
+#commentInput{
+  width:100%;margin-top:8px;background:#181818;color:#fff;
+  border:none;border-radius:12px;padding:12px;resize:none;font-family:inherit;
+}
+.guest-join{margin-top:14px;padding:16px;border-radius:14px;background:rgba(255,106,0,.08);border:1px solid rgba(255,106,0,.35)}
+.guest-join b{display:block;margin-bottom:4px}
+.guest-join span{display:block;color:var(--muted);font-size:.9rem;line-height:1.45}
+.guest-google{margin-top:12px;min-height:44px}
+.guest-alt{display:inline-block;margin-top:8px;font-size:.82rem;color:var(--muted)}
+.guest-join[hidden]{display:none}
+
+.post-btn{
+  background:linear-gradient(180deg,#ff8a2b 0%,var(--orange) 100%);
+  color:#fff;border:none;border-radius:999px;font-weight:600;
+  padding:10px 22px;margin-top:10px;cursor:pointer;
+  /* four-shadow technique: top highlight, bottom shade, contact shadow, soft glow */
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.35),
+    inset 0 -2px 4px rgba(0,0,0,.25),
+    0 2px 4px rgba(0,0,0,.45),
+    0 6px 18px rgba(255,106,0,.35);
+  transition:transform .15s ease, box-shadow .15s ease, filter .15s ease;
+}
+.post-btn:hover{
+  filter:brightness(1.07);
+  transform:translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.4),
+    inset 0 -2px 4px rgba(0,0,0,.25),
+    0 3px 6px rgba(0,0,0,.45),
+    0 10px 24px rgba(255,106,0,.45);
+}
+.post-btn:active{
+  transform:translateY(1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.2),
+    inset 0 -1px 2px rgba(0,0,0,.3),
+    0 1px 2px rgba(0,0,0,.5),
+    0 2px 8px rgba(255,106,0,.3);
+}
+.post-btn:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.post-btn:disabled{opacity:.6;cursor:default;transform:none;filter:none}
+
+.activity-item{
+  padding:12px;margin-bottom:10px;background:#181818;border-radius:12px;
+}
+
+.dna-card{
+  background:#181818;padding:14px;border-radius:14px;margin-bottom:12px;
+  border-left:4px solid var(--orange);cursor:pointer;transition:.2s;
+}
+.dna-card:hover{background:#202020}
+.dna-category{
+  color:var(--orange);font-size:.72rem;font-weight:700;
+  letter-spacing:.08em;text-transform:uppercase;margin-bottom:8px;
+}
+.dna-sub{color:var(--muted);font-size:.85rem;margin-top:6px}
+.dna-intro{color:var(--muted);margin-bottom:14px;font-size:.9rem}
+
+/* ============ RIGHT SIDEBAR ============ */
+.right{padding:24px;border-left:1px solid var(--line)}
+.widget{
+  background:var(--card);border:1px solid var(--line);
+  border-radius:22px;padding:22px;margin-bottom:20px;
+}
+.widget h3{margin-bottom:14px}
+.dna-chip{
+  display:inline-block;background:#181818;border-radius:999px;
+  padding:8px 14px;margin:0 6px 8px 0;font-size:.9rem;
+}
+
+/* ============ BOTTOM NAV (mobile) ============ */
+.bottom-nav{
+  display:none;
+  position:fixed;left:0;right:0;bottom:0;z-index:500;
+  background:rgba(10,10,10,.96);
+  backdrop-filter:blur(14px);
+  border-top:1px solid var(--line);
+  padding:8px 8px calc(10px + env(safe-area-inset-bottom));
+  justify-content:space-around;align-items:flex-end;
+}
+.nav-item{
+  display:flex;flex-direction:column;align-items:center;gap:4px;
+  color:rgba(255,255,255,.6);font-size:.78rem;text-decoration:none;
+  min-width:64px;padding-top:6px;
+}
+.nav-item .ico{font-size:1.4rem}
+.nav-item.active{color:var(--orange)}
+.fab{
+  width:64px;height:64px;border-radius:50%;border:none;
+  background:var(--orange);color:#fff;font-size:2rem;
+  margin-top:-26px;cursor:pointer;
+  box-shadow:0 6px 20px rgba(255,106,0,.45);
+}
+
+/* ============ PLAYER OVERLAY ============ */
+#playerOverlay{
+  display:none;position:fixed;inset:0;z-index:9999;
+  backdrop-filter:blur(12px);background:rgba(0,0,0,.88);
+  justify-content:center;align-items:center;padding:20px;
+}
+.player-card{
+  width:100%;max-width:420px;background:#111;border-radius:24px;
+  padding:24px;border:1px solid rgba(255,255,255,.08);
+}
+.player-back{
+  background:none;border:none;color:#fff;font-size:1rem;
+  margin-bottom:20px;cursor:pointer;
+}
+.overlay-category{
+  color:var(--orange);font-size:.8rem;text-transform:uppercase;margin-bottom:10px;
+}
+.overlay-meta{opacity:.6;margin-top:10px}
+.overlay-actions{display:flex;justify-content:space-around;margin-top:20px}
+.overlay-actions button{
+  background:#181818;border:none;color:#fff;
+  width:48px;height:48px;border-radius:999px;cursor:pointer;
+}
+
+/* ============ RESPONSIVE ============ */
+@media(max-width:1100px){
+  .layout{grid-template-columns:1fr}
+  .sidebar{display:none}
+  .app-header{display:flex}
+  .main{padding:14px 14px 110px}
+  .right{border:none;padding:0 14px 110px}
+  .new-post-btn{display:none}
+  .board-row{display:flex}
+  .bottom-nav{display:flex}
+  .page-title{font-size:2.4rem;line-height:1.05}
+}
+
+@media(max-width:600px){
+  .stats{gap:8px}
+  .stat{flex-direction:column;align-items:flex-start;gap:8px;padding:12px}
+  .stat-num{font-size:1.2rem}
+  .trend-stats{grid-template-columns:1fr 1fr 1fr;gap:4px}
+  .tstat-icon{display:none}
+  .card-actions{flex-wrap:wrap}
+  .act-btn.listen{order:3;flex-basis:100%}
+}
+</style>
+<link rel="stylesheet" href="/logo.css?v=20261117">
+</head>
+
+<body>
+
+<div class="layout">
+
+  <!-- ================= LEFT (desktop) ================= -->
+  <aside class="sidebar">
+
+    <div class="logo" role="img" aria-label="PodBlendz"><img class="logo-mark" src="/logo-mark.svg" alt=""><span class="logo-word">Pod<br>Blendz</span></div>
+    <div class="tagline">Where podcast knowledge comes together.</div>
+
+    <div class="section-title">Community Boards</div>
+
+    <div class="topic clickable" onclick="openBoard('AI')">🤖 AI &amp; Tech</div>
+    <div class="topic clickable" onclick="openBoard('Brain Health')">🧠 Health &amp; Mindset</div>
+    <div class="topic clickable" onclick="openBoard('Business')">💰 Finance &amp; Business</div>
+    <div class="topic clickable" onclick="openBoard('Media')">🎬 Media &amp; Culture</div>
+    <div class="topic clickable" onclick="openBoard('Science')">🔭 Science &amp; Space</div>
+    <div class="topic clickable" onclick="openBoard('Startups')">🚀 Startups</div>
+    <div class="topic clickable" onclick="openBoard('Relationships')">❤️ Relationships</div>
+
+  </aside>
+
+  <!-- ================= CENTER ================= -->
+  <main class="main">
+
+    <!-- Mobile app header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon">🎧</div>
+        <div>
+          <div class="brand-name">Pod<span>Blendz</span></div>
+          <div class="brand-tag">Where podcast knowledge comes together.</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" aria-label="Search"
+                onclick="document.getElementById('searchInput').focus()">🔍</button>
+        <button class="icon-btn" aria-label="Notifications">🔔<span class="dot"></span></button>
+        <div class="avatar" id="headerAvatar">PB</div>
+      </div>
+    </header>
+
+    <h1 class="page-title">Community</h1>
+    <div class="subtitle">Real conversations. Deeper perspectives. A smarter you.</div>
+
+    <!-- Stats -->
+    <section class="stats">
+      <div class="stat link" role="link" tabindex="0" aria-label="Browse all Blendz"
+           onclick="window.location.href='/feed.html'">
+        <div class="stat-icon green">🎧</div>
+        <div>
+          <div class="stat-num" id="statBlends">—</div>
+          <div class="stat-label">Blendz available</div>
+        </div>
+      </div>
+      <div class="stat link" role="link" tabindex="0" aria-label="Browse all creators"
+           onclick="window.location.href='/feed.html?view=creators'">
+        <div class="stat-icon purple">🎙️</div>
+        <div>
+          <div class="stat-num" id="statCreators">—</div>
+          <div class="stat-label">Creators featured</div>
+        </div>
+      </div>
+      <div class="stat link" role="link" tabindex="0" aria-label="Jump to discussions"
+           onclick="document.getElementById('recentActivity').scrollIntoView({behavior:'smooth'})">
+        <div class="stat-icon orange">💬</div>
+        <div>
+          <div class="stat-num" id="statDiscussions">—</div>
+          <div class="stat-label">Active Discussions</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Search -->
+    <div class="searchrow">
+      <div class="search-wrap" id="searchWrap">
+        <span>🔍</span>
+        <input id="searchInput" class="search" type="text" autocomplete="off"
+               placeholder="Search topics, creators, or blends..."
+               aria-label="Search blends">
+        <div id="searchResults" class="search-results" role="listbox"></div>
+      </div>
+      <div class="settings-wrap" id="settingsWrap">
+        <button class="filter-btn" id="settingsBtn" aria-label="Settings"
+                aria-haspopup="true" aria-expanded="false"><span class="gear">⚙️</span></button>
+        <div class="settings-menu" id="settingsMenu" role="menu"></div>
+      </div>
+      <button class="new-post-btn">+ New Post</button>
+    </div>
+
+    <!-- Mobile board chips -->
+    <div class="board-row">
+      <div class="board-chip" onclick="openBoard('Brain Health')">🧠 Brain Health</div>
+      <div class="board-chip" onclick="openBoard('AI')">🤖 AI</div>
+      <div class="board-chip" onclick="openBoard('Business')">💰 Business</div>
+      <div class="board-chip" onclick="openBoard('Relationships')">❤️ Relationships</div>
+      <div class="board-chip" onclick="openBoard('Science')">🔭 Science</div>
+      <div class="board-chip" onclick="openBoard('Startups')">🚀 Startups</div>
+    </div>
+
+    <!-- Trending Now -->
+    <div class="section-head">
+      <h2>🔥 Trending Now</h2>
+      <span class="see-all" onclick="window.location.href='/feed.html'">See All ›</span>
+    </div>
+
+    <div id="trendingContainer"><div class="skeleton" style="height:240px"></div></div>
+
+    <!-- Active discussion (current blend) -->
+    <div class="post" id="currentDiscussion">
+
+      <div class="featured-label">🎧 Blend Discussion</div>
+
+      <div class="post-content">
+
+        <div class="blend-preview" onclick="openPlayerOverlay()">
+          <h4 id="communityBlendTitle">What habits create extraordinary careers over decades?</h4>
+          <p id="communityBlendMeta">27 clips • 5 creators</p>
+          <div id="communityConfidence" style="margin-top:8px;"></div>
+          <div id="claimsPanel" onclick="event.stopPropagation()"></div>
+          <div id="communityEpisodes" class="eps" onclick="event.stopPropagation()"></div>
+          <div id="communityCreators"
+               style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;"></div>
+          <audio id="communityAudio" controls
+                 onclick="event.stopPropagation()"></audio>
+          <div class="player-actions">
+            <button class="act-btn" id="playerLike" onclick="event.stopPropagation(); likeBlend({id: currentBlendId}); maybeCommentGuide('like')">❤️ Like</button>
+            <button class="act-btn" id="playerSave" onclick="event.stopPropagation(); saveBlend({id: currentBlendId})">🔖 Save</button>
+            <button class="act-btn" id="playerShare" onclick="event.stopPropagation(); shareBlend()">🔗 Share</button>
+            <a class="act-btn" href="/library.html" onclick="event.stopPropagation()" style="text-decoration:none">📚 My Library</a>
+          </div>
+          <div id="upNext" class="upnext" role="status" aria-live="polite" hidden onclick="event.stopPropagation()"></div>
+        </div>
+
+        <div id="commentsContainer" style="margin-top:20px;"></div>
+        <div id="replyTarget"></div>
+
+        <div id="commentForm">
+          <textarea id="commentInput" rows="3"
+                    placeholder="Share your thoughts..."></textarea>
+          <div id="tagRow" class="tagrow" hidden></div>
+          <button class="post-btn" onclick="postComment()">Comment</button>
+        </div>
+
+        <!-- shown instead of the comment box to visitors who aren't signed in -->
+        <div id="guestJoin" class="guest-join" hidden>
+          <b>💬 Sign in to join the discussion</b>
+          <span>It's free. Comment on blends, reply to listeners, and save what you love.</span>
+          <div id="guestGoogle" class="guest-google"></div>
+          <a class="guest-alt" href="/auth/login.html">Other ways to sign in</a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Other active discussions -->
+    <div id="activeDiscussions"></div>
+
+    <!-- Recent activity -->
+    <div class="post" id="recentActivity">
+      <div class="featured-label">⚡ Recent Activity</div>
+      <div id="recentActivityContainer">
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+      </div>
+    </div>
+
+    <!-- Recommended -->
+    <div class="post">
+      <div class="featured-label">Recommended for you</div>
+      <p class="dna-intro">Recommended because of your listening habits</p>
+      <div id="dnaBlendsContainer"></div>
+    </div>
+
+    <!-- Team post -->
+    <div class="post">
+      <div class="post-user" style="margin-bottom:12px;">PodBlendz Team</div>
+      <div class="post-content">📌 What blends are you most excited about this week?</div>
+      <button class="join-btn" onclick="document.getElementById('commentInput').focus();document.getElementById('currentDiscussion').scrollIntoView({behavior:'smooth'})">💬 Join the conversation</button>
+    </div>
+
+  </main>
+
+  <!-- ================= RIGHT (desktop / stacked on mobile) ================= -->
+  <aside class="right">
+
+    <div class="widget">
+      <h3>🎧 Now Playing</h3>
+      <div id="listenerArea" style="color:var(--muted);font-size:.9rem;">
+        Pick a blend to start listening.
+      </div>
+    </div>
+
+    <div class="widget">
+      <h3>🧬 Your Blendz DNA</h3>
+      <div id="dnaChips"></div>
+    </div>
+
+  </aside>
+
+</div>
+
+<!-- ================= BOTTOM NAV (mobile) ================= -->
+<nav class="bottom-nav">
+  <a class="nav-item" href="/feed.html"><span class="ico">🏠</span>Home</a>
+  <a class="nav-item active" href="/community-feed.html"><span class="ico">👥</span>Community</a>
+  <button class="fab" aria-label="New post"
+          onclick="document.getElementById('commentInput').focus()">+</button>
+  <a class="nav-item" href="/feed.html"><span class="ico">🧭</span>Explore</a>
+  <a class="nav-item" href="/library.html"><span class="ico">📚</span>Library</a>
+</nav>
+
+<!-- ================= PLAYER OVERLAY ================= -->
+<div id="playerOverlay">
+  <div class="player-card">
+    <button id="closePlayer" class="player-back" onclick="closePlayerOverlay()">← Back</button>
+    <div id="overlayCategory" class="overlay-category">🎧 Blend Discussion</div>
+    <h2 id="overlayTitle">Loading...</h2>
+    <div id="overlayMeta" class="overlay-meta"></div>
+    <audio id="overlayAudio" controls style="width:100%;margin-top:20px;"></audio>
+    <div class="overlay-actions">
+      <button>❤️</button>
+      <button>💬</button>
+      <button>📌</button>
+      <button>📤</button>
+    </div>
+  </div>
+</div>
+
+<script src="scripts/blends.js"></script>
+
+<script>
+/* =====================================================
+   HELPERS
+===================================================== */
+const $ = id => document.getElementById(id);
+
+function confBadge(blend){
+  var raw = blend && blend.confidence_label;
+  if(!raw) return "";                                   // no data yet -> no badge
+  var label = String(raw).replace(/^Verified$/i,"Corroborated"); // old rows
+  var key = label.toLowerCase().replace(/[^a-z]/g,"");
+  if(key === "pending") return '<span class="conf c-pending" title="Not fact-checked yet">Not yet checked</span>';
+  var known = ["corroborated","supported","emerging","contested","unverified","perspectives"];
+  if(known.indexOf(key) < 0) key = "unverified";
+  var tip = key === "perspectives" ? "Mostly personal experience and general remarks, so there is no fact-check score"
+                                   : "How well the checkable statements in this blend hold up";
+  return '<span class="conf c-'+key+'" title="'+tip+'">'+esc(label)+'</span>';
+}
+
+function esc(str){
+  return String(str ?? "")
+    .replace(/&/g,"&amp;")
+    .replace(/</g,"&lt;")
+    .replace(/>/g,"&gt;")
+    .replace(/"/g,"&quot;")
+    .replace(/'/g,"&#39;");
+}
+
+function initials(name){
+  return String(name).split(/\s+/).map(w => w[0]).join("").slice(0,2).toUpperCase();
+}
+
+function getJSON(key, fallback){
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
+  catch { return fallback; }
+}
+
+/* BLENDS is filled in asynchronously by scripts/blends.js (API call),
+   so always read it live instead of copying it at startup. */
+function getBlends(){
+  return (typeof BLENDS !== "undefined" && Array.isArray(BLENDS)) ? BLENDS : [];
+}
+
+function whenBlendsReady(cb, tries = 50){
+  const list = getBlends();
+  if (list.length) return cb(list);
+  if (tries <= 0) return cb([]);
+  setTimeout(() => whenBlendsReady(cb, tries - 1), 200);
+}
+
+function creatorsText(n){
+  n = Number(n) || 0;
+  return n + (n === 1 ? " creator" : " creators");
+}
+
+function formatCreator(name){
+  const known = {
+    "huberman_lab":"Huberman Lab",
+    "lex_fridman_podcast":"Lex Fridman Podcast",
+    "science_vs":"Science Vs",
+    "short_wave":"NPR Short Wave",
+    "diary_of_a_ceo":"The Diary of a CEO",
+    "dna_today":"DNA Today",
+    "creating_a_life_worth_living":"Creating a Life Worth Living",
+    "as_a_man_readeth":"As A Man Readeth",
+    "startalk":"StarTalk",
+    "how_i_built_this":"How I Built This",
+    "ted_talks_daily":"TED Talks Daily"
+  };
+  return known[name] ||
+    String(name).replace(/_/g," ").replace(/\b\w/g, c => c.toUpperCase());
+}
+
+/* =====================================================
+   COMMUNITY DATA + TRENDING (built from your real blends)
+===================================================== */
+let feedItems = [];          // discussions from /community/feed
+let trendingBlends = [];     // the blends currently shown as cards
+
+const BOARD_STYLES = [
+  ["brain",         "🧠", "blue"],
+  ["health",        "🧠", "blue"],
+  ["relationship",  "❤️", "pink"],
+  ["business",      "💰", "gold"],
+  ["finance",       "💰", "gold"],
+  ["startup",       "🚀", "gold"],
+  ["ai",            "🤖", "purple"],
+  ["tech",          "🤖", "purple"],
+  ["science",       "🔭", "blue"],
+  ["media",         "🎬", "purple"]
+];
+
+function boardStyle(board){
+  const k = String(board || "").toLowerCase();
+  const hit = BOARD_STYLES.find(([word]) => k.includes(word));
+  return hit ? { icon:hit[1], color:hit[2] } : { icon:"🎧", color:"purple" };
+}
+
+function discussionFor(b){
+  return feedItems.find(it => String(it.blend_id) === String(b.id));
+}
+
+function commentCountOf(b){
+  const it = discussionFor(b);
+  if (!it) return null;
+  const n = Number(it.comment_count ?? it.comments_count ?? it.total_comments);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/* Most-discussed first, then newest, then biggest */
+function rankedBlends(){
+  const score = b => {
+    let sc = 0;
+    if (discussionFor(b)) sc += 1000 + (commentCountOf(b) || 1);
+    const t = Date.parse(b.created_at);
+    if (Number.isFinite(t)) sc += t / 1e12;
+    sc += (b.clips || 0) / 1e6;
+    return sc;
+  };
+  return getBlends().slice().sort((a, b) => score(b) - score(a));
+}
+
+/* Top 3, preferring a different board for each card */
+function pickTrending(n = 3){
+  const ranked = rankedBlends();
+  const out = [], seen = new Set();
+  for (const b of ranked){
+    const k = String(b.board || "").toLowerCase();
+    if (!seen.has(k)){ seen.add(k); out.push(b); }
+    if (out.length === n) break;
+  }
+  for (const b of ranked){
+    if (out.length >= n) break;
+    if (!out.includes(b)) out.push(b);
+  }
+  return out;
+}
+
+function badgeFor(b){
+  if (discussionFor(b)) return { cls:"trending", text:"🔥 Trending" };
+  const t = Date.parse(b.created_at);
+  if (Number.isFinite(t) && Date.now() - t < 14 * 864e5) return { cls:"new", text:"● New" };
+  return { cls:"popular", text:"★ Featured" };
+}
+
+const GENERIC_SUBTITLE = "discover what the world's leading experts";
+
+function insightText(b){
+  let text = String(b.subtitle || "").trim();
+  if (!text || text.toLowerCase().startsWith(GENERIC_SUBTITLE)){
+    const n = (b.sources || []).length;
+    const e = (b.episode_objects || []).length;
+    const topic = b.board && b.board !== "Uncategorized" ? b.board.toLowerCase() : "this topic";
+    text = `A synthesis of ${n} creator${n === 1 ? "" : "s"}` +
+           (e ? ` across ${e} episode${e === 1 ? "" : "s"}` : "") + ` on ${topic}.`;
+  }
+  return text.length > 240 ? text.slice(0, 237).trimEnd() + "…" : text;
+}
+
+function minutesOf(b){
+  return b.duration_ms ? Math.max(1, Math.round(b.duration_ms / 60000)) : null;
+}
+
+function voicesHTML(b){
+  const sources = b.sources || [];
+  const top = sources.slice(0, 3);
+  const more = sources.length - top.length;
+  const boardLink = `/feed.html?board=${encodeURIComponent(b.board || "")}`;
+  return top.map(id => {
+    const name = formatCreator(id);
+    return `
+      <a class="voice" href="/feed.html?creator=${encodeURIComponent(id)}">
+        <div class="voice-avatar">${esc(initials(name))}</div>${esc(name)}
+      </a>`;
+  }).join("") + (more > 0 ? `<a class="more-chip" href="${boardLink}">+${more} more</a>` : "");
+}
+
+function renderTrending(){ renderTrendingCards(); refreshPlayerButtons(); }
+
+function renderTrendingCards(){
+
+  const box = $("trendingContainer");
+  if (!getBlends().length) return;
+
+  trendingBlends = pickTrending(3);
+
+  const saved = getJSON("savedBlends", []);
+  const liked = getJSON("likedBlends", []);
+
+  box.innerHTML = trendingBlends.map((b, i) => {
+
+    const st = boardStyle(b.board);
+    const badge = badgeFor(b);
+    const sources = b.sources || [];
+    const episodes = (b.episode_objects || []).length;
+    const mins = minutesOf(b);
+    const comments = commentCountOf(b);
+    const label = (!b.board || b.board === "Uncategorized") ? "General" : b.board;
+
+    const third = mins !== null
+      ? `<div class="tstat"><span class="tstat-icon">⏱️</span><div><b>${mins}</b><small>Minutes</small></div></div>`
+      : `<div class="tstat"><span class="tstat-icon">📻</span><div><b>${episodes || "—"}</b><small>Episodes</small></div></div>`;
+
+    const foot = [
+      episodes ? `Based on <b>${episodes}</b> episode${episodes === 1 ? "" : "s"}` : `Based on <b>${b.clips || 0}</b> clips`,
+      `<b>${sources.length}</b> creator${sources.length === 1 ? "" : "s"}`,
+      confBadge(b) ? `Confidence: ${confBadge(b)}` : ""
+    ].filter(Boolean).join(" · ");
+
+    const isLiked = likesApi ? likedSet.has(String(b.id)) : liked.includes(String(b.id));
+    const likeN = likesApi ? (likeCounts[String(b.id)] || 0) : 0;
+    const isSaved = saved.includes(String(b.id));
+
+    return `
+    <article class="trend-card">
+
+      <div class="trend-top">
+        <span class="pill ${st.color}">${st.icon} ${esc(label)}</span>
+        <span class="badge ${badge.cls}">${badge.text}</span>
+      </div>
+
+      <div class="trend-title">${esc(b.title)}</div>
+
+      <div class="trend-stats">
+        <div class="tstat"><span class="tstat-icon">🎙️</span>
+          <div><b>${sources.length}</b><small>Creators</small></div></div>
+        <div class="tstat"><span class="tstat-icon">🎧</span>
+          <div><b>${b.clips || 0}</b><small>Clips</small></div></div>
+        ${third}
+      </div>
+
+      <div class="insight ${st.color}">
+        <div class="insight-label">✨ Collective Insight</div>
+        <div class="insight-text">“${esc(insightText(b))}”</div>
+        <div class="insight-foot">${foot}</div>
+      </div>
+
+      ${sources.length ? `
+      <div class="voices-label">Featured Voices</div>
+      <div class="voices">${voicesHTML(b)}</div>` : ""}
+
+      <div class="card-actions">
+        <button class="act-btn ${isLiked ? "liked" : ""}" aria-label="Like"
+                onclick="toggleTrendLike(${i})">❤️${likeN ? " " + likeN : ""}</button>
+        <button class="act-btn" aria-label="Open discussion"
+                onclick="listenToTrending(${i}, false)">💬${comments ? " " + comments : ""}</button>
+        <button class="act-btn listen" onclick="listenToTrending(${i}, true)">
+          <span>🎧 Listen to Blend</span><span>▶</span>
+        </button>
+        <button class="act-btn ${isSaved ? "saved" : ""}" aria-label="Save"
+                onclick="toggleTrendSave(${i})">🔖</button>
+      </div>
+
+    </article>`;
+  }).join("");
+}
+
+function toggleStored(key, id){
+  id = String(id);
+  let arr = getJSON(key, []);
+  arr = arr.includes(id) ? arr.filter(x => x !== id) : [...arr, id];
+  localStorage.setItem(key, JSON.stringify(arr));
+}
+
+/* =====================================================
+   LIKES (shared across visitors via the backend)
+   Falls back to this-browser-only if the routes aren't deployed yet.
+===================================================== */
+const API_BASE = "https://podblendz-backend.onrender.com";
+let likesApi = false;
+let likeCounts = {};
+let likedSet = new Set();
+
+function authHeaders(){
+  const token = (() => { try { return localStorage.getItem("googleToken"); } catch { return null; } })();
+  return token ? { "Authorization": "Bearer " + token } : {};
+}
+
+function loadLikes(){
+  fetch(`${API_BASE}/community/likes`, { headers: authHeaders() })
+    .then(r => { if (!r.ok) throw new Error("no likes api"); return r.json(); })
+    .then(data => {
+      likesApi = true;
+      likeCounts = data.counts || {};
+      likedSet = new Set((data.liked || []).map(String));
+      renderTrending();
+    })
+    .catch(() => { likesApi = false; });
+}
+
+function toggleTrendLike(i){ likeBlend(trendingBlends[i]); }
+
+function likeBlend(b){
+
+  if (!b || b.id === null || b.id === undefined) return;
+
+  // Routes not available: keep the old this-browser-only behavior
+  if (!likesApi){
+    toggleStored("likedBlends", b.id);
+    renderTrending();
+    return;
+  }
+
+  if (!authHeaders().Authorization){
+    toast("Sign in to like blends.");
+    return;
+  }
+
+  const id = String(b.id);
+  const wasLiked = likedSet.has(id);
+  const oldCount = likeCounts[id] || 0;
+
+  // update instantly, confirm with the server below
+  if (wasLiked){ likedSet.delete(id); likeCounts[id] = Math.max(oldCount - 1, 0); }
+  else { likedSet.add(id); likeCounts[id] = oldCount + 1; }
+  renderTrending();
+
+  const undo = msg => {
+    if (wasLiked) likedSet.add(id); else likedSet.delete(id);
+    likeCounts[id] = oldCount;
+    renderTrending();
+    toast(msg);
+  };
+
+  fetch(`${API_BASE}/community/likes/${encodeURIComponent(id)}`, {
+    method: "POST",
+    headers: authHeaders()
+  })
+    .then(r => {
+      if (r.status === 401){ undo("Your sign-in expired. Please sign in again to like."); return null; }
+      if (!r.ok) throw new Error("failed");
+      return r.json();
+    })
+    .then(data => {
+      if (!data) return;
+      if (data.liked) likedSet.add(id); else likedSet.delete(id);
+      likeCounts[id] = data.count;
+      renderTrending();
+    })
+    .catch(() => undo("Couldn't save your like. Please try again."));
+}
+
+function toggleTrendSave(i){ saveBlend(trendingBlends[i]); }
+
+function saveBlend(b){
+  if (!b || b.id === null || b.id === undefined) return;
+  toggleStored("savedBlends", b.id);
+  renderTrending();
+  toast(getJSON("savedBlends", []).includes(String(b.id))
+    ? "Saved to your Library." : "Removed from your Library.");
+}
+
+/* keep the player's Like / Save buttons in sync */
+function refreshPlayerButtons(){
+  const like = $("playerLike"), save = $("playerSave");
+  if (!like || !save || currentBlendId === null) return;
+  const id = String(currentBlendId);
+  const liked = likesApi ? likedSet.has(id) : getJSON("likedBlends", []).includes(id);
+  const saved = getJSON("savedBlends", []).includes(id);
+  const n = likesApi ? (likeCounts[id] || 0) : 0;
+  like.className = "act-btn" + (liked ? " liked" : "");
+  like.textContent = "❤️ " + (liked ? "Liked" : "Like") + (n ? " · " + n : "");
+  save.className = "act-btn" + (saved ? " saved" : "");
+  save.textContent = saved ? "🔖 Saved" : "🔖 Save";
+}
+
+/* Real numbers for the stat tiles */
+function updateStats(){
+  const list = getBlends();
+  if (list.length){
+    const creators = new Set();
+    list.forEach(b => (b.sources || []).forEach(c => creators.add(c)));
+    $("statBlends").textContent = list.length.toLocaleString();
+    $("statCreators").textContent = creators.size.toLocaleString();
+  }
+  if (feedItems.length || window._feedLoaded){
+    $("statDiscussions").textContent = feedItems.length.toLocaleString();
+  }
+}
+
+/* Topics picked on the onboarding page (board names) */
+function myTopics(){
+  const t = getJSON("blendzTopics", []);
+  return Array.isArray(t) ? t : [];
+}
+
+/* "Your Blendz DNA" = topics they picked + boards they actually listen to.
+   Listening counts for more, so DNA drifts toward real habits over time. */
+function renderDNA(){
+  const weights = {};
+  myTopics().forEach(b => { weights[b] = (weights[b] || 0) + 1; });
+  const heard = getJSON("listenedBoards", {});
+  Object.entries(heard).forEach(([b, n]) => { weights[b] = (weights[b] || 0) + n * 2; });
+
+  const top = Object.entries(weights).sort((a, b) => b[1] - a[1]).slice(0, 4);
+  $("dnaChips").innerHTML = (top.length
+    ? top.map(([board]) => {
+        const st = boardStyle(board);
+        return `<span class="dna-chip">${st.icon} ${esc(board)}</span>`;
+      }).join("")
+    : `<div class="dna-empty">Pick your topics and your interests show up here.</div>`)
+    + `<a href="/onboard/topics.html"
+          style="display:inline-block;margin-top:12px;font-size:.85rem;color:var(--orange);text-decoration:none;font-weight:600">
+         ${top.length ? "Edit topics" : "Choose topics"}</a>`;
+}
+
+function recordRecent(blend){
+  if (blend.id === null || blend.id === undefined) return;
+  let list = getJSON("recentBlends", []).filter(r => String(r.id) !== String(blend.id));
+  list.unshift({ id: String(blend.id), at: Date.now() });
+  try { localStorage.setItem("recentBlends", JSON.stringify(list.slice(0, 30))); } catch {}
+}
+
+function recordListen(blend){
+  if (!blend.board || blend.board === "Uncategorized") return;
+  const counts = getJSON("listenedBoards", {});
+  counts[blend.board] = (counts[blend.board] || 0) + 1;
+  try { localStorage.setItem("listenedBoards", JSON.stringify(counts)); } catch {}
+  renderDNA();
+}
+
+/* Small message bar so problems are visible instead of silent */
+function toast(msg){
+  let el = $("toast");
+  if (!el){
+    el = document.createElement("div");
+    el.id = "toast";
+    el.style.cssText =
+      "position:fixed;left:50%;bottom:110px;transform:translateX(-50%);" +
+      "background:#1a1a1a;border:1px solid #ff6a00;color:#fff;" +
+      "padding:12px 18px;border-radius:14px;z-index:10000;max-width:90%;" +
+      "font-size:.9rem;text-align:center;";
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.style.display = "none", 5000);
+}
+
+function listenToTrending(i, play = true){
+
+  const b = trendingBlends[i];
+
+  if (!b){
+    toast("Blends are still loading. Try again in a moment.");
+    return;
+  }
+
+  loadBlend(b, play);
+  $("currentDiscussion").scrollIntoView({ behavior:"smooth", block:"start" });
+}
+
+/* =====================================================
+   SOURCE EPISODES  (links to find the original episodes)
+===================================================== */
+function cleanTitle(t){
+  // the database has some garbled dashes and quotes; tidy them for display and search
+  return String(t || "")
+    .replace(/\u0393\u00C7\u00F4/g, "\u2013").replace(/\u0393\u00C7\u00FF|\u0393\u00C7\u00D6/g, "\u2019")
+    .replace(/\s+/g, " ").trim();
+}
+
+/* =====================================================
+   PARTNERS + TAGGING
+   Partners are listed first, labeled, and linked to their own site.
+   Other shows get a "Tell them you loved it" button that tags them publicly
+   with a link to their own page (for.html), showing their catalog at work.
+===================================================== */
+const SITE = "https://www.podblendz.com";
+const PARTNERS = {
+  "as_a_man_readeth":             { site: "https://www.buzzsprout.com/2288603" },
+  "creating_a_life_worth_living": { site: "" }   // paste Daniel's Substack address here
+};
+/* public social handles (no @). Keep in step with creators-admin.html. */
+const SHOW_HANDLES = {
+  "as_a_man_readeth":             { ig: "asamanreadeth" },
+  "creating_a_life_worth_living": { x: "dewilliamsco" },
+  "diary_of_a_ceo":               { x: "StevenBartlett", ig: "steven" },
+  "benjamin_dixon":               { x: "BenjaminPDixon", ig: "benjaminpdixon" }
+};
+function showKey(s){ return String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""); }
+function isPartner(slug){ return Object.prototype.hasOwnProperty.call(PARTNERS, showKey(slug)); }
+function partnerSite(slug){
+  const p = PARTNERS[showKey(slug)];
+  return (p && p.site) || "https://www.google.com/search?q=" + encodeURIComponent(formatCreator(slug) + " podcast");
+}
+function landingFor(slug, blendId){
+  return `${SITE}/for.html?show=${encodeURIComponent(showKey(slug))}&blend=${encodeURIComponent(blendId || "")}`;
+}
+
+/* engagement events, for Partner reports and the ad-revenue pool */
+function pbEvent(type, data){
+  const ev = Object.assign({ type, blend_id: currentBlendId, page: "community", at: new Date().toISOString() }, data || {});
+  try { if (typeof window.pbTrack === "function") window.pbTrack(type, ev); } catch {}
+  try {
+    if (navigator.sendBeacon)
+      navigator.sendBeacon(`${API_BASE}/community/events`, new Blob([JSON.stringify(ev)], { type: "text/plain" }));
+  } catch {}
+}
+
+function tellShow(slug){
+  const key = showKey(slug), name = formatCreator(slug);
+  const h = SHOW_HANDLES[key] || {};
+  const url = landingFor(key, currentBlendId);
+  pbEvent("tag_show", { show: key, partner: isPartner(key) });
+  if (h.x){
+    const text = `Loved @${h.x}'s clip in this PodBlendz blend. Your back catalog is still working \uD83D\uDD25`;
+    window.open("https://x.com/intent/post?text=" + encodeURIComponent(text) + "&url=" + encodeURIComponent(url),
+                "_blank", "noopener");
+    return;
+  }
+  const who = h.ig ? "@" + h.ig : name;
+  const text = `Loved ${who}'s clip in this PodBlendz blend. Your back catalog is still working \uD83D\uDD25 ${url}`;
+  if (navigator.share){ navigator.share({ text }).catch(() => {}); return; }
+  const done = () => toast(h.ig ? `Copied. Paste it on Instagram and tag @${h.ig}.` : "Copied. Paste it anywhere and tag the show.");
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => toast(text));
+  else toast(text);
+}
+
+function episodeClick(slug, where){
+  pbEvent("episode_click", { show: showKey(slug), partner: isPartner(slug), where });
+}
+
+var currentEpisodes = [];     // the episodes of the blend that's loaded
+
+function episodeRow(e, where){
+  const partner = isPartner(e.slug);
+  const url = partner ? partnerSite(e.slug)
+                      : "https://www.google.com/search?q=" + encodeURIComponent((e.title + " " + e.show).trim());
+  const sl = esc(e.slug).replace(/&#39;/g, "");
+  return `<div class="ep${partner ? " partner" : ""}">` +
+    `<div class="ep-show">${esc(e.show)}${partner ? '<span class="p-badge">\u2713 Partner</span>' : ""}</div>` +
+    `<div class="ep-title">${esc(e.title)}</div>` +
+    `<div class="ep-links">` +
+      `<a class="ep-find" href="${esc(url)}" target="_blank" rel="noopener noreferrer" onclick="episodeClick('${sl}','${where}')">` +
+        (partner ? "\uD83C\uDFA7 Listen on their site \u2197" : "\uD83D\uDD0D Find Original Episode") + `</a>` +
+      (partner ? "" : `<button class="ep-tell" onclick="tellShow('${sl}')">\uD83D\uDC99 Tell them you loved it</button>`) +
+    `</div></div>`;
+}
+
+function renderEpisodes(blend){
+  const box = $("communityEpisodes");
+  if (!box) return;
+  let eps = blend.episode_objects;
+  if (!eps || !eps.length){                       // the list copy of this blend may have them
+    const hit = getBlends().find(b => String(b.id) === String(blend.id));
+    eps = (hit && hit.episode_objects) || [];
+  }
+  const seen = new Set(), rows = [];
+  eps.forEach(e => {
+    const title = cleanTitle(e.episode_title);
+    if (!title) return;
+    const key = e.episode_id || title.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    const slug = showKey(e.podcast_title);
+    rows.push({ slug, show: e.podcast_title ? formatCreator(e.podcast_title) : "", title });
+  });
+  rows.sort((a, b) => (isPartner(b.slug) ? 1 : 0) - (isPartner(a.slug) ? 1 : 0));   // Partners first
+  currentEpisodes = rows;
+  box.innerHTML = rows.length
+    ? `<div class="eps-label">\uD83C\uDFA7 Episodes in this blend</div>${rows.map(r => episodeRow(r, "list")).join("")}`
+    : "";
+}
+
+/* =====================================================
+   WHAT WE CHECKED  (reads /claims/<blend id>.json, if it exists)
+===================================================== */
+const CLAIM_STATUS = {
+  supported:        "Backed by published research",
+  other_shows_only: "Other shows say the same - we did not match a study",
+  no_source:        "We could not match this to a study",
+  disputed:         "Disputed",
+  unchecked:        "Could not be checked"
+};
+
+function loadClaims(blendId){
+  const box = $("claimsPanel");
+  if (!box) return;
+  box.innerHTML = "";
+  fetch("/claims/" + encodeURIComponent(blendId) + ".json", { cache: "no-cache" })
+    .then(r => r.ok ? r.json() : null)
+    .then(data => {
+      if (!data || String(currentBlendId) !== String(blendId)) return;   // none, or the person moved on
+      const items = (data.statements || []).map(c => {
+        const papers = (c.papers || []).map(p =>
+          `<div class="claim-ev">${p.relation === "supports" ? "Study" : "Conflicting study"}: ` +
+          `<a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a> ` +
+          `(${esc(p.journal)}, ${esc(p.year)})` +
+          (p.evidence ? `<br>The abstract says: &ldquo;${esc(p.evidence)}&rdquo;` : "") + `</div>`).join("");
+        const others = (c.other_shows || []).map(o =>
+          `<div class="claim-ev">${o.relation === "supports" ? "Also in this blend" : "Disagrees"} - ${esc(o.show)}` +
+          (o.evidence ? `: &ldquo;${esc(o.evidence)}&rdquo;` : "") + `</div>`).join("");
+        return `<div class="claim s-${esc(c.status)}">
+          <div class="claim-status">${esc(CLAIM_STATUS[c.status] || c.status)}</div>
+          <div class="claim-text">${esc(c.statement)}</div>
+          <div class="claim-said">${esc(c.show)}: &ldquo;${esc(c.quote)}&rdquo;</div>
+          ${papers}${others}</div>`;
+      }).join("");
+      const n = (data.statements || []).length;
+      box.innerHTML = `<details class="claims"><summary>What we checked${n ? ` (${n} statement${n === 1 ? "" : "s"})` : ""}</summary>
+        <div class="claims-body">
+          <div class="claims-explain">${esc(data.explanation || "")}</div>
+          ${items || '<div class="claims-explain">No specific, checkable statements were found in these clips.</div>'}
+          <div class="claims-note">Checked ${esc((data.checked_at || "").slice(0,10))} against published abstracts on PubMed and the other shows in this blend. This is a first-pass check, not proof.</div>
+        </div></details>`;
+    })
+    .catch(() => {});                                                    // no panel is fine
+}
+
+/* =====================================================
+   AUTOPLAY: WHAT PLAYS NEXT
+   When a blend ends: more from the same board, then the boards in
+   your Blendz DNA.  Never repeats a blend within a visit.
+===================================================== */
+let currentBoard = "";
+let upNext = null;            // the blend that is about to play
+let upNextTimer = null;
+let upNextLeft = 0;
+let skippedIds = new Set();
+const UPNEXT_SECONDS = 5;
+
+function playedIds(){
+  try { return JSON.parse(sessionStorage.getItem("blendzPlayed") || "[]"); } catch { return []; }
+}
+function markPlayed(id){
+  if (id === null || id === undefined) return;
+  const list = playedIds();
+  if (list.indexOf(String(id)) < 0) list.push(String(id));
+  try { sessionStorage.setItem("blendzPlayed", JSON.stringify(list)); } catch {}
+}
+
+/* checked blends first, so a listener's first impression is one with a fact-check label */
+function checkedRank(b){
+  const l = String(b.confidence_label || "").toLowerCase();
+  return (l && l !== "pending") ? 0 : 1;
+}
+
+function dnaBoardsInOrder(){
+  const weights = {};
+  myTopics().forEach(b => { weights[b] = (weights[b] || 0) + 1; });
+  const heard = getJSON("listenedBoards", {});
+  Object.entries(heard).forEach(([b, n]) => { weights[b] = (weights[b] || 0) + n * 2; });
+  return Object.entries(weights).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+}
+
+function pickNext(){
+  const played = new Set(playedIds());
+  const pool = getBlends().filter(b =>
+    b && b.id !== null && b.id !== undefined &&
+    !played.has(String(b.id)) && !skippedIds.has(String(b.id)) &&
+    String(b.id) !== String(currentBlendId));
+
+  if (currentBoard){
+    const same = pool.filter(b => b.board === currentBoard).sort((x, y) => checkedRank(x) - checkedRank(y));
+    if (same.length) return { blend: same[0], reason: "More from " + currentBoard };
+  }
+  for (const board of dnaBoardsInOrder()){
+    const hits = pool.filter(b => b.board === board).sort((x, y) => checkedRank(x) - checkedRank(y));
+    if (hits.length) return { blend: hits[0], reason: "Picked for your Blendz DNA" };
+  }
+  return null;
+}
+
+function hideUpNext(){
+  if (typeof stopFullEpTimer === "function") stopFullEpTimer();
+  clearInterval(upNextTimer);
+  upNextTimer = null;
+  upNext = null;
+  const box = $("upNext");
+  if (box){ box.hidden = true; box.innerHTML = ""; }
+}
+
+function renderUpNext(){
+  const box = $("upNext");
+  if (!box || !upNext) return;
+  const b = upNext.blend;
+  box.innerHTML = `
+    <div class="upnext-head"><span>Up next &middot; ${esc(upNext.reason)}</span>
+      <span>Starting in ${upNextLeft}s</span></div>
+    <strong class="upnext-title">${esc(b.title)}</strong>
+    <div class="upnext-sub">${b.clips || 0} clips &bull; ${creatorsText((b.sources || []).length)} ${confBadge(b)}</div>
+    <div class="upnext-actions">
+      <button class="act-btn" onclick="playUpNext()">&#9654; Play now</button>
+      <button class="act-btn" onclick="skipUpNext()">Skip</button>
+      <button class="act-btn" onclick="hideUpNext()">Cancel</button>
+    </div>`;
+  box.hidden = false;
+}
+
+/* When a blend ends, first offer the full episodes (Partners first),
+   then carry on with autoplay. Leading listeners back is the point. */
+const FULLEP_SECONDS = 20;
+var fullEpTimer = null;
+
+function stopFullEpTimer(){ clearInterval(fullEpTimer); fullEpTimer = null; }
+
+function onBlendEnded(){
+  hideUpNext();
+  stopFullEpTimer();
+  const box = $("upNext");
+  if (!box || !currentEpisodes.length){ continueAutoplay(); return; }
+  pbEvent("fullep_card_shown", { episodes: currentEpisodes.length });
+  let left = FULLEP_SECONDS;
+  const draw = () => {
+    box.innerHTML = `
+      <div class="upnext-head"><span>Liked what you heard?</span>
+        ${autoplayOn() ? `<span>Next blend in ${left}s</span>` : ""}</div>
+      <div class="fullep-title">Which conversation do you want to hear in full?</div>
+      <div class="upnext-sub">Every clip came from a real episode. Go listen to the whole thing.</div>
+      <div class="fullep-list">${currentEpisodes.map(r => episodeRow(r, "end")).join("")}</div>
+      <div class="upnext-actions">
+        ${autoplayOn() ? `<button class="act-btn" onclick="stopFullEpTimer(); continueAutoplay()">&#9654; Keep listening</button>` : ""}
+        <button class="act-btn" onclick="stopFullEpTimer(); hideUpNext()">Close</button>
+      </div>`;
+    box.hidden = false;
+  };
+  draw();
+  box.querySelectorAll("a, .ep-tell").forEach(el => el.addEventListener("click", stopFullEpTimer));
+  if (autoplayOn()){
+    fullEpTimer = setInterval(() => {
+      left -= 1;
+      if (left <= 0){ stopFullEpTimer(); continueAutoplay(); return; }
+      const t = box.querySelector(".upnext-head span:last-child");
+      if (t) t.textContent = `Next blend in ${left}s`;
+    }, 1000);
+  }
+}
+
+function continueAutoplay(){
+  if (!autoplayOn()){ hideUpNext(); return; }
+  hideUpNext();
+  const next = pickNext();
+  const box = $("upNext");
+  if (!next){
+    if (box){
+      box.innerHTML = `<div class="upnext-head"><span>You're all caught up</span></div>
+        <div class="upnext-sub" style="margin-top:6px">You've heard every blend on your boards this visit.
+        <a href="/feed.html" style="color:var(--orange);font-weight:600">Browse all blends</a></div>`;
+      box.hidden = false;
+    }
+    return;
+  }
+  upNext = next;
+  upNextLeft = UPNEXT_SECONDS;
+  renderUpNext();
+  upNextTimer = setInterval(() => {
+    upNextLeft -= 1;
+    if (upNextLeft <= 0){ playUpNext(); return; }
+    renderUpNext();
+  }, 1000);
+}
+
+function playUpNext(){
+  if (!upNext) return;
+  const b = upNext.blend;
+  hideUpNext();
+  loadBlend(b, true);
+  toast("Now playing: " + b.title);
+}
+
+function skipUpNext(){
+  if (upNext) skippedIds.add(String(upNext.blend.id));
+  continueAutoplay();
+}
+
+$("communityAudio").addEventListener("ended", onBlendEnded);
+$("overlayAudio").addEventListener("ended", () => { closePlayerOverlay(); onBlendEnded(); });
+
+/* =====================================================
+   LOAD A BLEND INTO THE DISCUSSION CARD
+===================================================== */
+let currentBlendId = null;
+
+function loadBlend(blend, autoplay = false){
+
+  currentBlendId = blend.id;
+  hideUpNext();
+  currentBoard = blend.board ||
+    ((getBlends().find(b => String(b.id) === String(blend.id)) || {}).board) || "";
+  markPlayed(blend.id);
+
+  const sources = blend.sources || [];
+
+  $("communityBlendTitle").innerText = blend.title;
+  $("communityBlendMeta").innerText =
+    `${blend.clips} clips • ${creatorsText(sources.length)}`;
+
+  $("communityConfidence").innerHTML = confBadge(blend);
+  loadClaims(blend.id);
+  renderEpisodes(blend);
+
+  $("communityCreators").innerHTML = sources.map(source => `
+    <span class="tag"
+          onclick="event.stopPropagation(); window.location.href='/feed.html?creator=${encodeURIComponent(source)}';">
+      🎙 ${esc(formatCreator(source))}
+    </span>`).join("");
+
+  const la = $("listenerArea");
+  if (la){
+    la.innerHTML = `<strong style="color:#fff;display:block;margin-bottom:4px;">${esc(blend.title)}</strong>` +
+      `${blend.clips || 0} clips • ${creatorsText(sources.length)}`;
+  }
+  const willPlay = autoplay && autoplayOn();
+  if (willPlay){ recordListen(blend); recordRecent(blend); }
+
+  const player = $("communityAudio");
+  player.src =
+    `https://podblendz-episode-audio.s3.us-east-1.amazonaws.com/blends/${blend.id}/final.mp3`;
+  player.onerror = () => {
+    console.warn("Audio failed to load:", player.src);
+    toast("This blend's audio couldn't be loaded.");
+  };
+  player.load();
+  if (willPlay){
+    player.play().catch(err => {
+      console.warn("Playback blocked or failed:", err);
+      toast("Tap the play button on the player to start the blend.");
+    });
+  }
+
+  loadComments();
+  refreshPlayerButtons();
+  renderTagRow(sources);
+  guideTriggeredFor = null;
+
+  try {
+    window.history.replaceState(null, "", "?blend=" + encodeURIComponent(blend.id));
+  } catch {}
+}
+
+/* Copy a link to the blend that's playing */
+function shareBlend(){
+  if (!currentBlendId) return;
+  const url = window.location.origin + window.location.pathname +
+              "?blend=" + encodeURIComponent(currentBlendId);
+
+  if (navigator.share) {
+    navigator.share({ title: $("communityBlendTitle").innerText, url }).catch(() => {});
+    return;
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(
+      () => toast("Link copied"),
+      () => toast(url)
+    );
+  } else {
+    toast(url);
+  }
+}
+
+/* =====================================================
+   SEEDED BLEND (from localStorage)
+===================================================== */
+(function seedBlend(){
+
+  // a link like community-feed.html?blend=ID wins over the saved blend
+  let fromUrl = null;
+  try { fromUrl = new URLSearchParams(window.location.search).get("blend"); } catch {}
+  const selectedBlendId = fromUrl || localStorage.getItem("dnaSeedBlendId");
+
+  // arriving from a card (feed, library, home): show that blend first, above Trending
+  if (fromUrl){
+    const card = $("currentDiscussion");
+    const trending = document.querySelector(".main .section-head");
+    if (card && trending && trending.parentNode) trending.parentNode.insertBefore(card, trending);
+  }
+
+  if (!selectedBlendId){
+    whenBlendsReady(list => { const f = forYou(list)[0]; if (f) loadBlend(f); });
+    return;
+  }
+
+  fetch(`https://api.podblendz.com/blend/${selectedBlendId}`)
+    .then(r => r.json())
+    .then(blend => {
+      loadBlend({
+        id: blend.id,
+        title: blend.title,
+        clips: blend.clip_count,
+        sources: blend.creators || [],
+        board: blend.board,
+        episode_objects: blend.episode_objects || [],
+        confidence_label: blend.confidence_label
+      });
+    })
+    .catch(() => {
+      whenBlendsReady(list => { const f = forYou(list)[0]; if (f) loadBlend(f); });
+    });
+})();
+
+/* =====================================================
+   RECOMMENDED BLENDS
+===================================================== */
+/* Blends from boards they picked first, then boards they listen to */
+function forYou(list){
+  const picked = new Set(myTopics());
+  const heard  = getJSON("listenedBoards", {});
+  const score = b => (picked.has(b.board) ? 2 : 0) + (heard[b.board] ? 1 : 0);
+  return list
+    .map((b, i) => ({ b, i, s: score(b) }))
+    .sort((x, y) => (y.s - x.s) || (x.i - y.i))
+    .map(x => x.b);
+}
+
+function renderRecommended(list){
+  const picked = new Set(myTopics());
+  $("dnaBlendsContainer").innerHTML = forYou(list).slice(0, 3).map(blend => `
+    <div class="dna-card" onclick="loadBlend(getBlends().find(b => String(b.id) === '${esc(String(blend.id))}'), true)">
+      <div class="dna-category">${picked.has(blend.board) ? "Because you picked " + esc(blend.board) : "Recommended"}</div>
+      <strong>${esc(blend.title)}</strong>
+      <div class="dna-sub">${blend.clips} clips • ${creatorsText((blend.sources || []).length)}</div>
+    </div>`).join("");
+}
+$("dnaBlendsContainer").innerHTML = `<div class="skeleton"></div><div class="skeleton"></div>`;
+whenBlendsReady(list => {
+  if (list.length) renderRecommended(list);
+  else $("dnaBlendsContainer").innerHTML =
+    `<div class="state-msg">Recommendations couldn't load right now.</div>`;
+});
+
+/* Topics follow the person across devices: if they chose topics on another
+   phone or computer, fetch them here and refresh DNA + recommendations. */
+(function syncTopics(){
+  if (!authHeaders().Authorization) return;
+  fetch(`${API_BASE}/users/topics`, { headers: authHeaders() })
+    .then(r => r.ok ? r.json() : null)
+    .then(data => {
+      if (!data || !data.saved) return;
+      const local = JSON.stringify(myTopics());
+      if (local === JSON.stringify(data.topics)) return;
+      try {
+        localStorage.setItem("blendzTopics", JSON.stringify(data.topics));
+        localStorage.setItem("blendzOnboarded", "1");
+      } catch {}
+      renderDNA();
+      whenBlendsReady(list => { if (list.length) renderRecommended(list); });
+    })
+    .catch(() => {});
+})();
+
+/* =====================================================
+   NAVIGATION
+===================================================== */
+function openBoard(board){
+  window.location.href = `/feed.html?board=${encodeURIComponent(board)}`;
+}
+
+function openCurrentBlend(){
+  const id = currentBlendId || localStorage.getItem("dnaSeedBlendId");
+  if (id) window.location.href = `/community-feed.html?blend=${encodeURIComponent(id)}`;
+}
+
+/* =====================================================
+   COMMENT GUIDE (pop-up) + TAG A SHOW
+   Shows once per visit after ~45s of listening or a Like, until the
+   listener clicks "Don't show me this again".
+===================================================== */
+const GUIDE_AFTER_SECONDS = 45;
+var guideTriggeredFor = null;
+var currentSources = [];
+
+function guideBlocked(){
+  try {
+    return localStorage.getItem("pbCommentGuide") === "never" ||
+           sessionStorage.getItem("pbCommentGuideShown") === "1";
+  } catch { return false; }
+}
+
+function tagNameOf(slug){ return formatCreator(slug); }
+
+function maybeCommentGuide(reason){
+  if (guideBlocked() || !currentBlendId || $("cgBack")) return;
+  if (reason !== "like" && guideTriggeredFor === String(currentBlendId)) return;
+  guideTriggeredFor = String(currentBlendId);
+  try { sessionStorage.setItem("pbCommentGuideShown", "1"); } catch {}
+  pbEvent("comment_guide_shown", { reason });
+  const first = currentSources[0] ? tagNameOf(currentSources[0]) : "the show";
+  const back = document.createElement("div");
+  back.className = "cg-back"; back.id = "cgBack";
+  back.innerHTML = `
+    <div class="cg" role="dialog" aria-modal="true" aria-labelledby="cgTitle">
+      <h3 id="cgTitle">\uD83D\uDCAC Loved it? Tell the creators.</h3>
+      <p>Your comment shows the podcasters that their older episodes are still reaching new people.</p>
+      <ol>
+        <li><b>Write your take</b> in the comment box under the blend.</li>
+        <li><b>Tag the show</b>: type <b>@</b> or tap a show's name under the box.</li>
+        <li><b>Post it.</b> Creators can see who's talking about their work.</li>
+      </ol>
+      <div class="cg-example">Example: <b>@${esc(first)}</b> that point about habits changed how I see my mornings.</div>
+      <div class="cg-actions">
+        <button class="post-btn" style="margin-top:0" onclick="guideTryIt()">Try it</button>
+        <button class="act-btn" onclick="closeCommentGuide('later')">Not now</button>
+      </div>
+      <button class="cg-never" onclick="closeCommentGuide('never')">Don't show me this again</button>
+    </div>`;
+  back.addEventListener("click", e => { if (e.target === back) closeCommentGuide("later"); });
+  document.body.appendChild(back);
+}
+
+function closeCommentGuide(how){
+  const el = $("cgBack");
+  if (el) el.remove();
+  if (how === "never"){ try { localStorage.setItem("pbCommentGuide", "never"); } catch {} }
+  pbEvent("comment_guide_closed", { how });
+}
+
+function guideTryIt(){
+  closeCommentGuide("try");
+  if (!user || !user.display_name){
+    $("guestJoin").scrollIntoView({ behavior: "smooth", block: "center" });
+    toast("Sign in with Google to comment. It takes a few seconds.");
+    return;
+  }
+  const box = $("commentInput");
+  if (currentSources[0] && !box.value.trim()) box.value = "@" + tagNameOf(currentSources[0]) + " ";
+  box.scrollIntoView({ behavior: "smooth", block: "center" });
+  box.focus();
+}
+
+function renderTagRow(sources){
+  currentSources = (sources || []).slice();
+  const row = $("tagRow");
+  if (!row) return;
+  if (!currentSources.length){ row.hidden = true; row.innerHTML = ""; return; }
+  row.innerHTML = "Tag a show:" + currentSources.map(s =>
+    `<button type="button" class="tagchip" data-tag="${esc(tagNameOf(s))}">@${esc(tagNameOf(s))}</button>`).join("");
+  row.hidden = false;
+  row.querySelectorAll(".tagchip").forEach(b => b.addEventListener("click", () => insertTag(b.dataset.tag)));
+}
+
+function insertTag(name){
+  const box = $("commentInput");
+  let v = box.value.replace(/@$/, "");          // typed "@" then tapped a show
+  if (v && !/\s$/.test(v)) v += " ";
+  box.value = v + "@" + name + " ";
+  box.focus();
+  pbEvent("tag_inserted", { show: showKey(name) });
+}
+
+function tagsIn(text){
+  return currentSources.filter(s => text.toLowerCase().includes("@" + tagNameOf(s).toLowerCase())).map(showKey);
+}
+
+/* typing "@" points at the show chips */
+$("commentInput").addEventListener("input", e => {
+  const row = $("tagRow");
+  if (!row || row.hidden) return;
+  if (/@$/.test(e.target.value)){
+    row.classList.add("flash");
+    setTimeout(() => row.classList.remove("flash"), 1500);
+  }
+});
+
+/* ~45 seconds into a blend, offer the guide */
+$("communityAudio").addEventListener("timeupdate", e => {
+  if (e.target.currentTime >= GUIDE_AFTER_SECONDS) maybeCommentGuide("listening");
+});
+
+/* =====================================================
+   USER + COMMENTS
+===================================================== */
+const user = getJSON("podblendzUser", null);
+
+if (user && user.display_name){
+  $("headerAvatar").textContent = initials(user.display_name);
+}
+
+let replyingToUser = null;
+
+function postComment(){
+
+  const text = $("commentInput").value;
+  if (!text.trim()) return;
+
+  if (!user || !user.display_name){
+    alert("Please sign in to comment.");
+    return;
+  }
+
+  const finalComment = replyingToUser ? `@${replyingToUser} ${text}` : text;
+
+  const btn = document.querySelector(".post-btn");
+  btn.disabled = true;
+  btn.innerText = "Posting...";
+
+  fetch("https://podblendz-backend.onrender.com/community/comments", {
+    method:"POST",
+    headers:{ "Content-Type":"application/json" },
+    body: JSON.stringify({
+      blend_id: currentBlendId,
+      blend_title: $("communityBlendTitle").innerText,
+      user_name: user.display_name,
+      comment: finalComment
+    })
+  })
+  .then(r => {
+    if (!r.ok) throw new Error("Request failed");
+    pbEvent("comment", { tags: tagsIn(finalComment) });
+    $("commentInput").value = "";
+    replyingToUser = null;
+    $("replyTarget").innerText = "";
+    loadComments();
+    loadCommunityFeed();
+  })
+  .catch(() => {
+    alert("Couldn't post your comment. Please try again in a moment.");
+  })
+  .finally(() => {
+    btn.disabled = false;
+    btn.innerText = "Comment";
+  });
+}
+
+function loadComments(){
+
+  if (!currentBlendId) return;
+
+  $("commentsContainer").innerHTML =
+    `<div class="skeleton"></div><div class="skeleton"></div>`;
+
+  fetch(`https://podblendz-backend.onrender.com/community/comments/${currentBlendId}`)
+    .then(r => {
+      if (!r.ok) throw new Error("Request failed");
+      return r.json();
+    })
+    .then(comments => {
+      if (!comments.length){
+        $("commentsContainer").innerHTML =
+          `<div class="state-msg">No comments yet. Be the first to share your thoughts.</div>`;
+        return;
+      }
+      $("commentsContainer").innerHTML = comments.map(c => `
+        <div class="comment">
+          <strong>${esc(c.user_name)}</strong>
+          <small>Just now</small>
+          <div style="margin-top:6px;">${esc(c.comment)}</div>
+          <div class="reply" data-user="${esc(c.user_name)}">↳ Reply</div>
+        </div>`).join("");
+
+      document.querySelectorAll("#commentsContainer .reply").forEach(el => {
+        el.addEventListener("click", () => replyToComment(el.dataset.user));
+      });
+    })
+    .catch(() => {
+      $("commentsContainer").innerHTML =
+        `<div class="state-msg">Couldn't load comments. <button onclick="loadComments()">Retry</button></div>`;
+    });
+}
+
+function replyToComment(userName){
+  if (!user || !user.display_name){
+    $("guestJoin").scrollIntoView({ behavior:"smooth", block:"center" });
+    toast("Sign in to reply.");
+    return;
+  }
+  replyingToUser = userName;
+  $("replyTarget").innerText = `Replying to ${userName}`;
+  $("commentInput").scrollIntoView({ behavior:"smooth", block:"center" });
+  $("commentInput").focus();
+}
+
+/* =====================================================
+   GUESTS: sign in right here to join the discussion
+===================================================== */
+const GOOGLE_CLIENT_ID = "964383747009-f1lesnjpg9gr6bncgh3kbh47ugilj4qd.apps.googleusercontent.com";
+
+function guestSignedIn(response){
+  let profile;
+  try {
+    const b64 = response.credential.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    profile = JSON.parse(decodeURIComponent(atob(b64).split("").map(c =>
+      "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2)).join("")));
+  } catch { toast("Sign-in didn't work. Please try again."); return; }
+  try { localStorage.setItem("googleToken", response.credential); } catch {}
+  fetch(`${API_BASE}/users/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      blendz_id: `BLZ-${profile.sub.slice(-8)}`, google_sub: profile.sub, email: profile.email,
+      display_name: profile.name, photo_url: profile.picture
+    })
+  })
+    .then(r => { if (!r.ok) throw new Error("login failed"); return r.json(); })
+    .then(data => {
+      try { localStorage.setItem("podblendzUser", JSON.stringify(data)); } catch {}
+      window.location.reload();   // stay on this blend, now signed in
+    })
+    .catch(() => toast("Sign-in didn't work. Please try again."));
+}
+
+(function guestJoin(){
+  if (user && user.display_name) return;          // signed in: normal comment box
+  $("commentForm").hidden = true;
+  $("guestJoin").hidden = false;
+  const s = document.createElement("script");
+  s.src = "https://accounts.google.com/gsi/client"; s.async = true; s.defer = true;
+  s.onload = () => {
+    if (!window.google || !google.accounts) return;
+    google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: guestSignedIn });
+    google.accounts.id.renderButton($("guestGoogle"), { theme: "filled_black", size: "large", text: "continue_with", shape: "pill" });
+  };
+  document.head.appendChild(s);
+})();
+
+/* =====================================================
+   COMMUNITY FEED
+===================================================== */
+function loadCommunityFeed(){
+
+  fetch("https://podblendz-backend.onrender.com/community/feed")
+    .then(r => {
+      if (!r.ok) throw new Error("Request failed");
+      return r.json();
+    })
+    .then(items => {
+
+      feedItems = Array.isArray(items) ? items : [];
+      window._feedLoaded = true;
+      updateStats();
+      if (getBlends().length) renderTrending();
+
+      $("recentActivityContainer").innerHTML = items.length
+        ? items.slice(0, 5).map(item => `
+            <div class="activity-item">
+              💬 <strong>${esc(item.latest_user || "Community Member")}</strong>
+              commented on <strong>${esc(item.blend_title)}</strong>
+            </div>`).join("")
+        : `<div style="opacity:.6;">No activity yet.</div>`;
+
+      $("activeDiscussions").innerHTML = items.map(item => `
+        <div class="post" style="cursor:pointer;"
+             onclick="openDiscussion('${esc(item.blend_id)}')">
+          <div class="featured-label">💬 Active Discussion</div>
+          <strong style="font-size:1.1rem;display:block;margin-bottom:12px;">
+            ${esc(item.blend_title)}
+          </strong>
+          <div style="color:#ff6a00;font-size:.85rem;margin-bottom:8px;font-weight:600;">
+            Latest Perspective
+          </div>
+          <div style="color:rgba(255,255,255,.85);margin-bottom:10px;">
+            “${esc(item.latest_comment || "")}”
+          </div>
+          <div style="opacity:.6;font-size:.9rem;">By ${esc(item.latest_user || "")}</div>
+        </div>`).join("");
+    })
+    .catch(() => {
+      $("recentActivityContainer").innerHTML =
+        `<div class="state-msg">Couldn't load activity. <button onclick="loadCommunityFeed()">Retry</button></div>`;
+    });
+}
+
+function openDiscussion(blendId){
+  localStorage.setItem("dnaSeedBlendId", blendId);
+  window.location.href = `/community-feed.html?blend=${encodeURIComponent(blendId)}`;
+}
+
+/* arriving from the feed's "+" button: jump to the comment box */
+(function(){
+  if (window.location.hash !== "#compose") return;
+  setTimeout(() => {
+    const box = $("commentInput");
+    if (box) { box.scrollIntoView({ behavior: "smooth", block: "center" }); box.focus(); }
+  }, 900);
+})();
+
+/* =====================================================
+   SETTINGS MENU (gear next to search)
+===================================================== */
+function autoplayOn(){
+  try { return localStorage.getItem("blendzAutoplay") !== "off"; } catch { return true; }
+}
+
+function isSignedInNow(){
+  try { return !!localStorage.getItem("googleToken"); } catch { return false; }
+}
+
+function renderSettings(){
+  const u = getJSON("podblendzUser", null);
+  const name = (u && u.display_name) || "Guest";
+  const signedIn = isSignedInNow();
+
+  $("settingsMenu").innerHTML = `
+    <div class="settings-head">
+      <b>${esc(name)}</b>
+      <span>${signedIn ? "Signed in" : "Not signed in"}</span>
+    </div>
+
+    <a class="settings-item" href="/onboard/topics.html" role="menuitem">
+      <span>Edit my topics<small>Change what your feed starts with</small></span>
+      <span aria-hidden="true">›</span>
+    </a>
+
+    <button class="settings-item" role="menuitemcheckbox"
+            aria-checked="${autoplayOn()}" onclick="toggleAutoplay()">
+      <span>Autoplay<small>Start when you pick a blend, then keep going with the next one</small></span>
+      <span class="switch ${autoplayOn() ? "on" : ""}"></span>
+    </button>
+
+    <button class="settings-item" role="menuitem" onclick="clearListening()">
+      <span>Clear listening history<small>Resets your recent blends and DNA</small></span>
+    </button>
+
+    ${signedIn
+      ? `<button class="settings-item danger" role="menuitem" onclick="signOut()"><span>Sign out</span></button>`
+      : `<a class="settings-item" href="/auth/login.html" role="menuitem"><span>Sign in</span><span aria-hidden="true">›</span></a>`}
+  `;
+}
+
+function openSettings(){
+  renderSettings();
+  $("settingsMenu").classList.add("open");
+  $("settingsBtn").setAttribute("aria-expanded", "true");
+}
+
+function closeSettings(){
+  $("settingsMenu").classList.remove("open");
+  $("settingsBtn").setAttribute("aria-expanded", "false");
+}
+
+$("settingsBtn").addEventListener("click", e => {
+  e.stopPropagation();
+  $("settingsMenu").classList.contains("open") ? closeSettings() : openSettings();
+});
+/* clicks inside the menu stay inside it (the menu re-draws itself on each click) */
+$("settingsMenu").addEventListener("click", e => e.stopPropagation());
+document.addEventListener("click", () => closeSettings());
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeSettings(); });
+
+function toggleAutoplay(){
+  try { localStorage.setItem("blendzAutoplay", autoplayOn() ? "off" : "on"); } catch {}
+  renderSettings();
+  toast(autoplayOn() ? "Autoplay on" : "Autoplay off");
+}
+
+function clearListening(){
+  try {
+    localStorage.removeItem("listenedBoards");
+    localStorage.removeItem("recentBlends");
+  } catch {}
+  renderDNA();
+  whenBlendsReady(list => { if (list.length) renderRecommended(list); });
+  closeSettings();
+  toast("Listening history cleared");
+}
+
+function signOut(){
+  try {
+    ["googleToken","pbUser","podblendzUser"].forEach(k => localStorage.removeItem(k));
+  } catch {}
+  window.location.href = "/";
+}
+
+/* =====================================================
+   PLAYER OVERLAY
+===================================================== */
+function openPlayerOverlay(){
+  $("overlayTitle").innerText = $("communityBlendTitle").innerText;
+  $("overlayMeta").innerText  = $("communityBlendMeta").innerText;
+  $("overlayAudio").src       = $("communityAudio").src;
+  $("playerOverlay").style.display = "flex";
+}
+
+function closePlayerOverlay(){
+  $("overlayAudio").pause();
+  $("playerOverlay").style.display = "none";
+}
+
+/* =====================================================
+   SEARCH (type-ahead over all blends)
+===================================================== */
+let searchMatches = [];
+let searchActive = -1;
+let searchShowAll = false;
+
+function highlight(text, q){
+  const i = q ? text.toLowerCase().indexOf(q) : -1;
+  if (i < 0) return esc(text);
+  return esc(text.slice(0, i)) +
+    "<mark>" + esc(text.slice(i, i + q.length)) + "</mark>" +
+    esc(text.slice(i + q.length));
+}
+
+function closeSearch(){
+  $("searchResults").style.display = "none";
+  searchActive = -1;
+}
+
+function setActive(i){
+  const items = document.querySelectorAll("#searchResults .sr-item");
+  items.forEach(el => el.classList.remove("active"));
+  searchActive = i;
+  if (items[i]){
+    items[i].classList.add("active");
+    items[i].scrollIntoView({ block:"nearest" });
+  }
+}
+
+function resultItem(b, i, q){
+  return `
+    <div class="sr-item" role="option" data-i="${i}">
+      <div class="sr-title">${highlight(String(b.title || ""), q)}</div>
+      <div class="sr-meta">
+        ${esc(b.board || "General")} • ${b.clips || 0} clips
+        ${(b.sources || []).length ? " • " + esc(formatCreator(b.sources[0])) : ""}
+      </div>
+    </div>`;
+}
+
+function renderSearch(raw){
+
+  const q = raw.trim().toLowerCase();
+  const box = $("searchResults");
+  const list = getBlends();
+
+  box.style.display = "block";
+  searchActive = -1;
+
+  if (!list.length){
+    searchMatches = [];
+    box.innerHTML = `<div class="sr-empty">Blends are still loading...</div>`;
+    return;
+  }
+
+  // Empty box: suggest what's popular right now
+  if (!q){
+    searchMatches = rankedBlends().slice(0, 6);
+    box.innerHTML = `<div class="sr-head">Popular right now</div>` +
+      searchMatches.map((b, i) => resultItem(b, i, "")).join("");
+    return;
+  }
+
+  const words = q.split(/\s+/);
+  const scored = [];
+
+  list.forEach(b => {
+    const title = String(b.title || "").toLowerCase();
+    const hay = (title + " " + String(b.board || "") + " " +
+      (b.sources || []).map(formatCreator).join(" ")).toLowerCase();
+
+    if (!words.every(w => hay.includes(w))) return;
+
+    let score = 0;
+    if (title.startsWith(q)) score += 3;
+    if (title.includes(q)) score += 2;
+    words.forEach(w => { if (title.includes(w)) score += 1; });
+    scored.push({ b, score });
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  if (!scored.length){
+    searchMatches = [];
+    box.innerHTML = `<div class="sr-empty">No blends found for "${esc(raw.trim())}".</div>`;
+    return;
+  }
+
+  const limit = searchShowAll ? 40 : 8;
+  searchMatches = scored.slice(0, limit).map(s => s.b);
+
+  box.innerHTML =
+    `<div class="sr-head">${scored.length} match${scored.length === 1 ? "" : "es"}</div>` +
+    searchMatches.map((b, i) => resultItem(b, i, q)).join("") +
+    (!searchShowAll && scored.length > limit
+      ? `<div class="sr-more">Show all ${scored.length} matches</div>` : "");
+}
+
+function runSearch(raw){
+  searchShowAll = false;
+  renderSearch(raw);
+}
+
+function pickSearchResult(i){
+  const b = searchMatches[i];
+  if (!b) return;
+  closeSearch();
+  $("searchInput").value = b.title;
+  $("searchInput").blur();
+  loadBlend(b, true);
+  $("currentDiscussion").scrollIntoView({ behavior:"smooth", block:"start" });
+}
+
+(function initSearch(){
+
+  const input = $("searchInput");
+  const box = $("searchResults");
+
+  input.addEventListener("input", () => runSearch(input.value));
+  input.addEventListener("focus", () => { searchShowAll = false; renderSearch(input.value); });
+  input.addEventListener("click", () => {
+    if (box.style.display !== "block") renderSearch(input.value);
+  });
+
+  input.addEventListener("keydown", e => {
+    const n = searchMatches.length;
+    if (e.key === "Escape"){ closeSearch(); return; }
+    if (box.style.display !== "block" || !n) return;
+
+    if (e.key === "ArrowDown"){ e.preventDefault(); setActive((searchActive + 1) % n); }
+    else if (e.key === "ArrowUp"){ e.preventDefault(); setActive((searchActive - 1 + n) % n); }
+    else if (e.key === "Enter"){
+      e.preventDefault();
+      if (!input.value.trim() && searchActive < 0) return;
+      pickSearchResult(searchActive >= 0 ? searchActive : 0);
+    }
+  });
+
+  // mousedown (not click) so the input doesn't blur first
+  box.addEventListener("mousedown", e => {
+    if (e.target.closest(".sr-more")){
+      e.preventDefault();
+      searchShowAll = true;
+      renderSearch(input.value);
+      return;
+    }
+    const item = e.target.closest(".sr-item");
+    if (!item) return;
+    e.preventDefault();
+    pickSearchResult(Number(item.dataset.i));
+  });
+
+  document.addEventListener("click", e => {
+    if (!$("searchWrap").contains(e.target)) closeSearch();
+  });
+
+})();
+
+/* =====================================================
+   INIT
+===================================================== */
+document.querySelectorAll(".stat.link").forEach(el => {
+  el.addEventListener("keydown", e => {
+    if (e.key === "Enter" || e.key === " "){ e.preventDefault(); el.click(); }
+  });
+});
+
+renderDNA();
+loadLikes();
+whenBlendsReady(list => {
+  if (list.length){
+    renderTrending();
+    updateStats();
+  } else {
+    $("trendingContainer").innerHTML =
+      `<div class="state-msg">Trending blends couldn't load right now. <button onclick="location.reload()">Retry</button></div>`;
+  }
+});
+loadCommunityFeed();
+</script>
+
+<!-- PodBlendz add-ons: sponsor spot, listen tracking, Share & tag -->
+<script src="/pb-ads.js" defer></script>
+<script src="/pb-track.js" defer></script>
+<script src="/pb-share.js" defer></script>
+
+</body>
+</html>

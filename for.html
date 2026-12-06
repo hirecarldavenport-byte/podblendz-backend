@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>A listener loved your clip | PodBlendz</title>
+<meta name="description" content="A listener loved a clip from your show on PodBlendz. See how your back catalog is reaching new people right now.">
+<meta name="theme-color" content="#050505">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="PodBlendz">
+<meta property="og:title" content="A listener just loved your clip on PodBlendz">
+<meta property="og:description" content="Your back catalog is back at work. See where your episodes are reaching new listeners.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E🎧%3C/text%3E%3C/svg%3E">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--bg:#050505;--card:#0d0d0d;--card2:#181818;--line:rgba(255,255,255,.09);--orange:#ff6a00;--muted:rgba(255,255,255,.62)}
+body{background:var(--bg);color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;line-height:1.5}
+a{color:inherit}
+.wrap{max-width:720px;margin:0 auto;padding:28px 18px 60px}
+.brand{font-weight:800;font-size:1.2rem;text-decoration:none}
+.brand span{color:var(--orange)}
+.hero{margin:34px 0 26px}
+.kicker{color:var(--orange);font-weight:700;font-size:.78rem;letter-spacing:.1em;text-transform:uppercase}
+h1{font-size:2.3rem;line-height:1.1;margin:10px 0 12px}
+.lead{color:var(--muted);font-size:1.08rem}
+.lead b{color:#fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:26px 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px}
+.stat b{display:block;font-size:1.7rem;line-height:1.1}
+.stat small{color:var(--muted);font-size:.8rem;line-height:1.3;display:block;margin-top:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;margin-bottom:16px}
+.label{color:var(--orange);font-weight:700;font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;margin-bottom:10px}
+.blend-title{font-size:1.25rem;font-weight:700;line-height:1.3}
+.meta{color:var(--muted);font-size:.88rem;margin-top:4px}
+.ep{background:var(--card2);border-radius:12px;padding:10px 12px;margin-top:10px}
+.ep small{color:var(--muted);font-size:.78rem}
+.btn{display:inline-block;background:linear-gradient(180deg,#ff8a2b,var(--orange));color:#fff;text-decoration:none;font-weight:700;
+  border-radius:999px;padding:12px 22px;margin-top:14px;box-shadow:0 6px 18px rgba(255,106,0,.35)}
+.btn.ghost{background:var(--card2);border:1px solid var(--line);box-shadow:none;font-weight:600}
+.comment{background:var(--card2);border-radius:12px;padding:12px;margin-top:10px}
+.comment b{font-size:.9rem}
+.comment p{margin-top:4px;font-size:.95rem}
+.comment.tagged{border-left:4px solid var(--orange)}
+.list a{display:block;text-decoration:none;background:var(--card2);border-radius:12px;padding:10px 12px;margin-top:8px}
+.list a:hover{outline:1px solid var(--orange)}
+.how li{margin:0 0 10px 20px}
+.cta{text-align:center;background:linear-gradient(135deg,rgba(255,106,0,.16),rgba(255,106,0,.03));border-color:rgba(255,106,0,.4)}
+.cta h2{font-size:1.5rem;margin-bottom:6px}
+.muted{color:var(--muted)}
+.skeleton{height:18px;border-radius:8px;background:#1b1b1b;margin-top:8px}
+.foot{color:var(--muted);font-size:.8rem;margin-top:26px;text-align:center}
+@media(max-width:560px){h1{font-size:1.9rem}.stat b{font-size:1.4rem}.stats{gap:6px}.stat{padding:12px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <a class="brand" href="/">🎧 Pod<span>Blendz</span></a>
+
+  <section class="hero">
+    <div class="kicker">For podcasters</div>
+    <h1 id="headline">A listener just loved your clip.</h1>
+    <p class="lead" id="lead">Someone heard your show in a PodBlendz blend and wanted you to know.
+      <b>Your back catalog is back at work.</b></p>
+  </section>
+
+  <section class="stats">
+    <div class="stat"><b id="sBlends">—</b><small>blends feature your show</small></div>
+    <div class="stat"><b id="sEpisodes">—</b><small>of your episodes are in blends</small></div>
+    <div class="stat"><b id="sComments">—</b><small>comments on this blend</small></div>
+  </section>
+
+  <section class="card" id="blendCard">
+    <div class="label">🎧 The blend they heard</div>
+    <div class="blend-title" id="blendTitle"><div class="skeleton" style="width:70%"></div></div>
+    <div class="meta" id="blendMeta"></div>
+    <div id="yourEps"></div>
+    <a class="btn" id="listenBtn" href="/community-feed.html">▶ Hear it yourself</a>
+  </section>
+
+  <section class="card" id="commentsCard" hidden>
+    <div class="label">💬 What listeners are saying</div>
+    <div id="comments"></div>
+  </section>
+
+  <section class="card" id="moreCard" hidden>
+    <div class="label">📚 Other blends you're in</div>
+    <div class="list" id="more"></div>
+  </section>
+
+  <section class="card">
+    <div class="label">How PodBlendz works for you</div>
+    <ol class="how">
+      <li><b>Your older episodes get found again.</b> We pull short, complete thoughts from your episodes into blends on a topic, alongside other shows.</li>
+      <li><b>Every clip points back to you.</b> Listeners see your show and episode, and they're asked which full episode they want to hear.</li>
+      <li><b>You see it happen.</b> Comments, tags and clicks back to your episodes are tracked, so you can see your catalog working.</li>
+      <li><b>Partners come first.</b> Partner shows are labeled, listed first and linked straight to their own site, and they're first in line for our pooled ad-revenue program.</li>
+      <li><b>You stay in control.</b> Ask us to remove any clip and it comes down within 48 hours.</li>
+    </ol>
+  </section>
+
+  <section class="card cta">
+    <h2>Become a PodBlendz Partner</h2>
+    <p class="muted">Free to join. Get labeled as a Partner, linked first, and in line for the ad-revenue pool.</p>
+    <a class="btn" id="joinBtn" href="/join.html?src=for">Claim your show</a>
+    <div><a class="btn ghost" href="mailto:hello@podblendz.com?subject=PodBlendz%20question">Ask a question</a></div>
+  </section>
+
+  <div class="foot">PodBlendz · Where podcast knowledge comes together · <a href="/about.html">About</a></div>
+</div>
+
+<script src="scripts/blends.js"></script>
+<script>
+const API_BASE = "https://podblendz-backend.onrender.com";
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const SHOW = (params.get("show") || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+const BLEND = (params.get("blend") || "").trim();
+
+function esc(s){
+  return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function showKey(s){ return String(s || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""); }
+function formatCreator(name){
+  const known = {
+    huberman_lab:"Huberman Lab", lex_fridman_podcast:"Lex Fridman Podcast", lex_fridman:"Lex Fridman",
+    science_vs:"Science Vs", short_wave:"NPR Short Wave", diary_of_a_ceo:"The Diary of a CEO",
+    dna_today:"DNA Today", creating_a_life_worth_living:"Creating a Life Worth Living",
+    as_a_man_readeth:"As A Man Readeth", startalk:"StarTalk", how_i_built_this:"How I Built This",
+    ted_talks_daily:"TED Talks Daily"
+  };
+  return known[showKey(name)] || String(name).replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase());
+}
+function cleanTitle(t){ return String(t || "").replace(/\s+/g, " ").trim(); }
+function blendLink(id){ return "/community-feed.html?blend=" + encodeURIComponent(id); }
+function track(type, data){
+  const ev = Object.assign({ type, show: SHOW, blend_id: BLEND, page: "for", at: new Date().toISOString() }, data || {});
+  try { navigator.sendBeacon && navigator.sendBeacon(`${API_BASE}/community/events`, new Blob([JSON.stringify(ev)], { type: "text/plain" })); } catch {}
+}
+
+const NAME = SHOW ? formatCreator(SHOW) : "";
+if (NAME){
+  document.title = `A listener loved ${NAME} | PodBlendz`;
+  $("headline").textContent = `A listener just loved ${NAME}.`;
+  $("joinBtn").href = `/join.html?src=for&show=${encodeURIComponent(SHOW)}`;
+}
+track("landing_view", { referrer: document.referrer || "" });
+$("joinBtn").addEventListener("click", () => track("landing_join_click"));
+$("listenBtn").addEventListener("click", () => track("landing_listen_click"));
+
+/* the blend they heard */
+if (BLEND){
+  $("listenBtn").href = blendLink(BLEND);
+  fetch(`https://api.podblendz.com/blend/${encodeURIComponent(BLEND)}`)
+    .then(r => r.ok ? r.json() : null)
+    .then(b => {
+      if (!b){ $("blendCard").hidden = true; return; }
+      $("blendTitle").textContent = b.title || "A PodBlendz blend";
+      const creators = (b.creators || []).map(formatCreator);
+      $("blendMeta").textContent = `${b.clip_count || 0} clips · ${creators.length} shows: ${creators.join(", ")}`;
+      const mine = (b.episode_objects || []).filter(e => showKey(e.podcast_title) === SHOW && cleanTitle(e.episode_title));
+      $("yourEps").innerHTML = mine.length
+        ? mine.map(e => `<div class="ep"><small>Your episode in this blend</small><div>${esc(cleanTitle(e.episode_title))}</div></div>`).join("")
+        : "";
+    })
+    .catch(() => { $("blendCard").hidden = true; });
+
+  /* what listeners said (comments that tag this show come first) */
+  fetch(`${API_BASE}/community/comments/${encodeURIComponent(BLEND)}`)
+    .then(r => r.ok ? r.json() : [])
+    .then(list => {
+      list = Array.isArray(list) ? list : [];
+      $("sComments").textContent = list.length;
+      if (!list.length) return;
+      const tag = NAME ? "@" + NAME.toLowerCase() : "";
+      const isTag = c => tag && String(c.comment || "").toLowerCase().includes(tag);
+      const sorted = list.slice().sort((a, b) => (isTag(b) ? 1 : 0) - (isTag(a) ? 1 : 0)).slice(0, 5);
+      $("comments").innerHTML = sorted.map(c =>
+        `<div class="comment${isTag(c) ? " tagged" : ""}"><b>${esc(c.user_name || "A listener")}</b><p>${esc(c.comment)}</p></div>`).join("");
+      $("commentsCard").hidden = false;
+    })
+    .catch(() => { $("sComments").textContent = "0"; });
+} else {
+  $("blendCard").hidden = true;
+  $("sComments").textContent = "—";
+}
+
+/* the rest of their catalog at work */
+(function waitForBlends(tries){
+  const list = (typeof BLENDS !== "undefined" && Array.isArray(BLENDS)) ? BLENDS : [];
+  if (!list.length && tries > 0) return setTimeout(() => waitForBlends(tries - 1), 200);
+  if (!SHOW) return;
+  const theirs = list.filter(b => (b.sources || []).map(showKey).includes(SHOW));
+  const eps = new Set();
+  theirs.forEach(b => (b.episode_objects || []).forEach(e => {
+    if (showKey(e.podcast_title) === SHOW) eps.add(e.episode_id || cleanTitle(e.episode_title));
+  }));
+  $("sBlends").textContent = theirs.length || (BLEND ? 1 : 0);
+  $("sEpisodes").textContent = eps.size || "—";
+  const others = theirs.filter(b => String(b.id) !== BLEND).slice(0, 6);
+  if (others.length){
+    $("more").innerHTML = others.map(b =>
+      `<a href="${blendLink(b.id)}">${esc(b.title)}<div class="meta">${esc(b.board || "General")} · ${b.clips || 0} clips</div></a>`).join("");
+    $("moreCard").hidden = false;
+  }
+})(50);
+</script>
+</body>
+</html>
