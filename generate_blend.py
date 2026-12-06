@@ -689,7 +689,12 @@ def public_claims(blend_id, report, board=None):
         })
     label, explanation = conf.get("label"), conf.get("explanation") or ""
     if opinion and label != "Supported":
-        label, explanation = "Perspectives", OPINION_EXPLANATION
+        label = "Perspectives"
+        if any(st["status"] == OPINION_STATUS for st in statements):
+            explanation = OPINION_EXPLANATION
+        else:   # only statistics here: say so plainly
+            explanation = ("These are the specific numbers and findings mentioned in the clips. "
+                           "We couldn't match them to a published study automatically, so check them before quoting.")
     return {
         "blend_id": blend_id,
         "label": label,
