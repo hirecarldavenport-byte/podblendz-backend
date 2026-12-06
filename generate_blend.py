@@ -587,6 +587,93 @@ def upload_audio(blend_id, local_path):
         return False
 
 
+SITE_BUCKET = os.environ.get("PODBLENDZ_SITE_BUCKET", "podblendz-ui-346871994277-us-east-1-an")
+
+
+_STATUS_WORDS = {
+    "supported": "supported", "support": "supported", "supports": "supported",
+    "other_shows_only": "other_shows_only", "other shows only": "other_shows_only",
+    "no_source": "no_source", "no source": "no_source", "unsupported": "no_source",
+    "disputed": "disputed", "contradicted": "disputed", "contested": "disputed",
+    "unchecked": "unchecked", "not checked": "unchecked", "error": "unchecked",
+}
+
+
+def _status_of(item):
+    raw = str(item.get("status") or item.get("verdict") or item.get("result") or "").strip().lower()
+    if raw in _STATUS_WORDS:
+        return _STATUS_WORDS[raw]
+    papers = item.get("papers") or []
+    if any(str(p.get("relation", "supports")).startswith("contra") for p in papers):
+        return "disputed"
+    if papers:
+        return "supported"
+    if item.get("other_shows"):
+        return "other_shows_only"
+    return "no_source"
+
+
+def public_claims(blend_id, report):
+    """Turn the raw claim report into the shape community-feed.html reads:
+    blend_id, label, score, explanation, checked_at, method, statements[]."""
+    if "statements" in report:                     # already public
+        return report
+    conf = report.get("confidence") or {}
+    statements = []
+    for item in report.get("claims") or []:
+        statements.append({
+            "statement": item.get("claim") or item.get("statement") or "",
+            "show": pretty_show(item.get("show") or ""),
+            "quote": item.get("quote") or "",
+            "status": _status_of(item),
+            "papers": [{
+                "relation": p.get("relation") or "supports",
+                "title": p.get("title") or "",
+                "url": p.get("url") or (f"https://pubmed.ncbi.nlm.nih.gov/{p['pmid']}/" if p.get("pmid") else ""),
+                "journal": p.get("journal") or "",
+                "year": p.get("year") or "",
+                "evidence": p.get("evidence") or "",
+            } for p in (item.get("papers") or [])],
+            "other_shows": [{
+                "relation": o.get("relation") or "supports",
+                "show": pretty_show(o.get("show") or ""),
+                "evidence": o.get("evidence") or o.get("quote") or "",
+            } for o in (item.get("other_shows") or [])],
+        })
+    return {
+        "blend_id": blend_id,
+        "label": conf.get("label"),
+        "score": conf.get("score"),
+        "explanation": conf.get("explanation") or "",
+        "checked_at": report.get("checked_at") or conf.get("checked_at") or "",
+        "method": report.get("method") or "",
+        "statements": statements,
+    }
+
+
+def upload_claims(blend_id):
+    """The "What we checked" panel reads /claims/<id>.json from the site bucket.
+    Send the public version of the claim report there whenever a blend goes live."""
+    local = os.path.join("media", f"{blend_id}_claims.json")
+    if not os.path.exists(local):
+        return
+    try:
+        with open(local, encoding="utf-8") as f:
+            data = public_claims(blend_id, json.load(f))
+        body = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
+        import boto3
+        boto3.client("s3").put_object(
+            Bucket=SITE_BUCKET, Key=f"claims/{blend_id}.json", Body=body,
+            ContentType="application/json", CacheControl="no-cache",
+        )
+        log.info("Uploaded claim report (%d statements) to s3://%s/claims/%s.json",
+                 len(data.get("statements") or []), SITE_BUCKET, blend_id)
+    except Exception as exc:          # the blend is already live; the panel is a bonus
+        log.warning("Claim report upload failed (%s: %s). Retry with:\n"
+                    "  python generate_blend.py --upload-claims %s",
+                    type(exc).__name__, str(exc)[:200], blend_id)
+
+
 def api_key():
     key = os.environ.get("PODBLENDZ_API_KEY", "").strip()
     if not key or key == "change-me":
@@ -654,6 +741,8 @@ def parse_args(argv):
     p.add_argument("--no-refine", action="store_true",
                    help="skip re-cutting clips on complete thoughts (old fixed padding)")
     p.add_argument("--republish", metavar="JSON", help="re-send a saved metadata file")
+    p.add_argument("--upload-claims", metavar="BLEND_ID",
+                   help="send just the What-we-checked report for a published blend")
     p.add_argument("-v", "--verbose", action="store_true")
     return p.parse_args(argv)
 
@@ -664,6 +753,10 @@ def main(argv=None):
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(levelname)s %(message)s",
     )
+
+    if args.upload_claims:
+        upload_claims(args.upload_claims.strip())
+        return 0
 
     if args.republish:
         key = api_key()
@@ -677,6 +770,7 @@ def main(argv=None):
             return 6
         if not publish(payload, key):
             return 2
+        upload_claims(payload.get("id"))
         try:
             save_local(payload)
         except Exception as exc:
@@ -799,6 +893,7 @@ def main(argv=None):
                   "  python generate_blend.py --republish %s", metadata_path(blend_id))
         return 6
     elif publish(payload, key):
+        upload_claims(blend_id)
         save_local(metadata)
         log.info("Published and saved: %s", blend_id)
     else:
