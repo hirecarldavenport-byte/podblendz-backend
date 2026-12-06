@@ -590,6 +590,31 @@ def upload_audio(blend_id, local_path):
 SITE_BUCKET = os.environ.get("PODBLENDZ_SITE_BUCKET", "podblendz-ui-346871994277-us-east-1-an")
 
 
+# Boards where most statements are advice or opinion, not research claims.
+# PubMed (medical research) can't confirm them, so we label them honestly instead.
+OPINION_BOARDS = {"finance", "business"}
+OPINION_STATUS = "Advice / opinion, not a research claim"
+OPINION_EXPLANATION = ("Most of what's said here is advice and opinion from the hosts and guests. "
+                       "We list it so you can see who said what; it isn't checked against research.")
+
+
+def is_opinion_board(board):
+    return str(board or "").strip().lower() in OPINION_BOARDS
+
+
+def apply_board_rules(payload):
+    """On opinion boards, a blend that isn't backed by research gets the Perspectives badge."""
+    if not is_opinion_board(payload.get("board")):
+        return payload
+    conf = payload.get("confidence")
+    if isinstance(conf, dict) and conf.get("label") != "Supported":
+        conf["label"] = "Perspectives"
+        conf["explanation"] = OPINION_EXPLANATION
+    if payload.get("confidence_label") not in (None, "Supported"):
+        payload["confidence_label"] = "Perspectives"
+    return payload
+
+
 _STATUS_WORDS = {
     "supported": "supported", "support": "supported", "supports": "supported",
     "other_shows_only": "other_shows_only", "other shows only": "other_shows_only",
@@ -613,19 +638,33 @@ def _status_of(item):
     return "no_source"
 
 
-def public_claims(blend_id, report):
+def public_claims(blend_id, report, board=None):
     """Turn the raw claim report into the shape community-feed.html reads:
     blend_id, label, score, explanation, checked_at, method, statements[]."""
+    opinion = is_opinion_board(board)
     if "statements" in report:                     # already public
-        return report
+        report = dict(report)
+        statements = report.get("statements") or []
+    else:
+        statements = None
     conf = report.get("confidence") or {}
+    if statements is not None:
+        if opinion:
+            for st in statements:
+                if st.get("status") in ("no_source", "unchecked", "other_shows_only"):
+                    st["status"] = OPINION_STATUS
+            if report.get("label") != "Supported":
+                report["label"] = "Perspectives"
+                report["explanation"] = OPINION_EXPLANATION
+        return report
     statements = []
     for item in report.get("claims") or []:
         statements.append({
             "statement": item.get("claim") or item.get("statement") or "",
             "show": pretty_show(item.get("show") or ""),
             "quote": item.get("quote") or "",
-            "status": _status_of(item),
+            "status": (OPINION_STATUS if opinion and _status_of(item) in
+                       ("no_source", "unchecked", "other_shows_only") else _status_of(item)),
             "papers": [{
                 "relation": p.get("relation") or "supports",
                 "title": p.get("title") or "",
@@ -640,26 +679,35 @@ def public_claims(blend_id, report):
                 "evidence": o.get("evidence") or o.get("quote") or "",
             } for o in (item.get("other_shows") or [])],
         })
+    label, explanation = conf.get("label"), conf.get("explanation") or ""
+    if opinion and label != "Supported":
+        label, explanation = "Perspectives", OPINION_EXPLANATION
     return {
         "blend_id": blend_id,
-        "label": conf.get("label"),
+        "label": label,
         "score": conf.get("score"),
-        "explanation": conf.get("explanation") or "",
+        "explanation": explanation,
         "checked_at": report.get("checked_at") or conf.get("checked_at") or "",
         "method": report.get("method") or "",
         "statements": statements,
     }
 
 
-def upload_claims(blend_id):
+def upload_claims(blend_id, board=None):
     """The "What we checked" panel reads /claims/<id>.json from the site bucket.
     Send the public version of the claim report there whenever a blend goes live."""
     local = os.path.join("media", f"{blend_id}_claims.json")
     if not os.path.exists(local):
         return
     try:
+        if board is None:
+            try:
+                with open(metadata_path(blend_id), encoding="utf-8") as f:
+                    board = json.load(f).get("board")
+            except Exception:
+                board = None
         with open(local, encoding="utf-8") as f:
-            data = public_claims(blend_id, json.load(f))
+            data = public_claims(blend_id, json.load(f), board)
         body = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
         import boto3
         boto3.client("s3").put_object(
@@ -764,13 +812,15 @@ def main(argv=None):
             log.error("Set PODBLENDZ_API_KEY to a real key first.")
             return 1
         with open(args.republish, encoding="utf-8") as f:
-            payload = json.load(f)
+            payload = apply_board_rules(json.load(f))
+        with open(args.republish, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
         local_audio = os.path.join("media", "blends", str(payload.get("id")), "final.mp3")
         if os.path.exists(local_audio) and not upload_audio(payload.get("id"), local_audio):
             return 6
         if not publish(payload, key):
             return 2
-        upload_claims(payload.get("id"))
+        upload_claims(payload.get("id"), payload.get("board"))
         try:
             save_local(payload)
         except Exception as exc:
@@ -879,7 +929,7 @@ def main(argv=None):
 
     metadata = build_metadata(blend_id, query, blend, output_path, duration, speaker_clips,
                               confidence=confidence, board=board)
-    payload = json_safe(metadata)
+    payload = apply_board_rules(json_safe(metadata))
 
     with open(metadata_path(blend_id), "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
@@ -893,7 +943,7 @@ def main(argv=None):
                   "  python generate_blend.py --republish %s", metadata_path(blend_id))
         return 6
     elif publish(payload, key):
-        upload_claims(blend_id)
+        upload_claims(blend_id, payload.get("board"))
         save_local(metadata)
         log.info("Published and saved: %s", blend_id)
     else:
