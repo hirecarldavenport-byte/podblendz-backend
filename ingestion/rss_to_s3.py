@@ -135,6 +135,7 @@ def ingest_feed(
     *,
     dry_run: bool,
     title_filters: Optional[list] = None,
+    latest: Optional[int] = None,
 ):
     try:
         feed = feedparser.parse(feed_url)
@@ -146,7 +147,10 @@ def ingest_feed(
         print(f"⚠️ No entries for {podcaster_id}")
         return
 
+    taken = 0
     for entry in feed.entries:
+        if latest is not None and taken >= latest:
+            break
         if title_filters:
             title_lc = extract_episode_title(entry).lower()
             if not any(f.lower() in title_lc for f in title_filters):
@@ -172,6 +176,13 @@ def ingest_feed(
             f"{podcaster_id}/"
             f"{episode_id}.mp3"
         )
+
+        taken += 1
+
+        if dry_run:
+            # list only; don't download anything on a dry run
+            print(f"[DRY] {episode_title[:90]}  ->  {s3_key}")
+            continue
 
         if not already_ingested(s3_key):
             audio_bytes = download_audio(audio_url)
@@ -242,7 +253,8 @@ def ingest_feed(
 # MAIN
 # =================================================
 
-def run(dry_run: bool = False, only: Optional[str] = None, title_filters: Optional[list] = None):
+def run(dry_run: bool = False, only: Optional[str] = None, title_filters: Optional[list] = None,
+        latest: Optional[int] = None):
     print("▶ Starting ingestion")
     if only:
         print(f"   Only show: {only}")
@@ -274,6 +286,7 @@ def run(dry_run: bool = False, only: Optional[str] = None, title_filters: Option
                 feed_url=feed_url,
                 dry_run=dry_run,
                 title_filters=title_filters,
+                latest=latest,
             )
         except Exception as exc:
             print(
@@ -305,9 +318,14 @@ if __name__ == "__main__":
         action="append",
         help="Only episodes whose title contains this text (repeatable)",
     )
+    parser.add_argument(
+        "--latest",
+        type=int,
+        help="Only the newest N episodes (after any --match filter)",
+    )
     args = parser.parse_args()
 
-    run(dry_run=args.dry_run, only=args.only, title_filters=args.match)
+    run(dry_run=args.dry_run, only=args.only, title_filters=args.match, latest=args.latest)
 
 
 
