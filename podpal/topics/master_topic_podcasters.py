@@ -51,12 +51,13 @@ TOP_PODCASTERS_BY_MASTER_TOPIC: Dict[str, List[CanonicalPodcaster]] = {
             "source_quality": "core",
         },
         {
+            # PodBlendz Partner. Real show feed (Buzzsprout); was the LibriVox audiobook.
             "id": "as_a_man_readeth",
-            "name": "As a Man Readeth (LibriVox)",
+            "name": "As A Man Readeth",
             "ingestible": True,
             "primary_topic": "education_learning",
             "allow_cross_topic": True,
-            "feed_url": "https://librivox.org/rss/452",
+            "feed_url": "https://rss.buzzsprout.com/2288603.rss",
             "media_access": "direct",
             "source_quality": "core",
         },
@@ -69,6 +70,19 @@ TOP_PODCASTERS_BY_MASTER_TOPIC: Dict[str, List[CanonicalPodcaster]] = {
             "primary_topic": "entrepreneurship",
             "allow_cross_topic": True,
             "feed_url": "https://api.substack.com/feed/podcast/6139345/s/456553.rss",
+            "media_access": "direct",
+            "source_quality": "core",
+        },
+
+        # PodBlendz Partner (Melanie Goolsby). Signed up Dec 2026.
+        # Co-owned by Studio71: confirm their OK before publishing blends with this show.
+        {
+            "id": "im_not_a_lawyer_but",
+            "name": "I'm Not A Lawyer But: The Debrief",
+            "ingestible": True,
+            "primary_topic": "true_crime",
+            "allow_cross_topic": True,
+            "feed_url": "https://feeds.megaphone.fm/thedebrief",
             "media_access": "direct",
             "source_quality": "core",
         },
