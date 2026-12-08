@@ -36,7 +36,8 @@ log = logging.getLogger("build_blend")
 MIN_RELEVANCE = 50          # clips below this are dropped (old code: 30)
 RELAXED_RELEVANCE = 35      # used only when fewer than MIN_POOL clips pass
 MIN_POOL = 8
-MAX_PER_SOURCE = 4          # clips allowed from one show
+MAX_PER_SOURCE = 2          # clips allowed from one show, so no single show takes over a blend
+FEATURED_MAX_PER_SOURCE = 4 # a featured Partner show may have up to this many
 MIN_CLIP_SECONDS = 7
 MAX_CLIP_SECONDS = 90       # longer segments are trimmed to this
 MAX_TOTAL_SECONDS = 600     # total source audio, before narration and padding
@@ -459,7 +460,7 @@ def select_clips(scored, max_segments, max_total_seconds, min_relevance, feature
     seeded = []
     if featured:
         fpool = [c for c in ranked if matches_featured(c, featured) and c["relevance"] >= RELAXED_RELEVANCE]
-        seeded = fpool[:min(FEATURED_MIN, MAX_PER_SOURCE)]
+        seeded = fpool[:min(FEATURED_MIN, FEATURED_MAX_PER_SOURCE)]
         log.info("Featured clips that reached %d: %d (guaranteed: %d)",
                  RELAXED_RELEVANCE, len(fpool), len(seeded))
 
@@ -483,7 +484,8 @@ def select_clips(scored, max_segments, max_total_seconds, min_relevance, feature
         if len(selected) >= max_segments:
             break
         src = source_of(clip)
-        if per_source.get(src, 0) >= MAX_PER_SOURCE:
+        cap = FEATURED_MAX_PER_SOURCE if (featured and matches_featured(clip, featured)) else MAX_PER_SOURCE
+        if per_source.get(src, 0) >= cap:
             continue
         duration = clip["end"] - clip["start"]
         if selected and total + duration > max_total_seconds:
