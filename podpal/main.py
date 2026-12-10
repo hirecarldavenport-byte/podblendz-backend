@@ -34,6 +34,7 @@ from podpal.analytics import router as analytics_router
 from podpal.ads import router as ads_router
 from podpal.share import router as share_router
 from podpal.creators import router as creators_router
+from podpal.subscribers import router as subscribers_router
 
 
 
@@ -179,6 +180,7 @@ app.include_router(analytics_router)
 app.include_router(ads_router)
 app.include_router(share_router)
 app.include_router(creators_router)
+app.include_router(subscribers_router)
 
 # -------------------------------------------------
 # USER LOGIN
