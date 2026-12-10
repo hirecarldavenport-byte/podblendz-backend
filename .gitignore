@@ -96,3 +96,10 @@ blends.zip
 
 media/blends/
 app/audio/blends/
+# local backups and scratch copies
+*.bak-*
+*-backup
+*.py.v[0-9]*
+*.before-*
+*.old
+*.db.*
