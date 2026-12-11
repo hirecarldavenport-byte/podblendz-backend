@@ -1,0 +1,22 @@
+name: Today's Pour
+
+on:
+  schedule:
+    # 11:31 UTC = 6:31 a.m. EST (7:31 a.m. during daylight saving time).
+    # GitHub sometimes starts scheduled jobs a few minutes late.
+    - cron: "31 11 * * *"
+  workflow_dispatch: {}   # "Run workflow" button on the Actions tab for a manual send
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Send today's pour
+        env:
+          ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            --retry 3 --retry-delay 30 --retry-all-errors --max-time 600 \
+            -X POST "https://podblendz-backend.onrender.com/admin/pour/send" \
+            -H "X-Admin-Key: $ADMIN_KEY"
