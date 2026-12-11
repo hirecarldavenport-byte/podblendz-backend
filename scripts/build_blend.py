@@ -631,6 +631,14 @@ def build_blend(query, max_segments=20, min_relevance=MIN_RELEVANCE,
         except Exception as exc:
             log.warning("Clip refining failed (%s); using the original cuts", exc)
 
+    # Spanish ads or guests get transcribed as English text; listen to each clip and keep English only
+    try:
+        from scripts.language_check import keep_english
+        selected, total = keep_english(selected, scored, max_total_seconds, is_ad=is_ad,
+                                       min_relevance=RELAXED_RELEVANCE)
+    except Exception as exc:
+        log.warning("Language check failed (%s); keeping the clips as they are", exc)
+
     shows = {source_of(c) for c in selected}
     log.info("Selected %d clips from %d shows, %.0f seconds of source audio",
              len(selected), len(shows), total)
