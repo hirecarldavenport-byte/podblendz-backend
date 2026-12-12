@@ -187,6 +187,21 @@ def cup_page(code: str, request: Request, db: Session = Depends(get_db)):
 </body></html>""", headers={"Cache-Control": "public, max-age=600"})
 
 
+ASSETS = os.path.join(os.path.dirname(__file__), "assets")
+_logos = {}
+
+
+def _logo(name, size):
+    key = (name, size)
+    if key not in _logos:
+        try:
+            im = Image.open(os.path.join(ASSETS, name)).convert("RGBA")
+            _logos[key] = im.resize((size, size), Image.LANCZOS)
+        except OSError:
+            _logos[key] = None
+    return _logos[key]
+
+
 def render_cup_card(cup, title, board):
     W, H = 1200, 630
     img = Image.new("RGB", (W, H), ESPRESSO)
@@ -195,23 +210,23 @@ def render_cup_card(cup, title, board):
     img = Image.blend(img, glow.filter(ImageFilter.GaussianBlur(150)), 0.8)
     d = ImageDraw.Draw(img)
 
-    # a cup with steam, right side
-    cx, cy = 985, 330
-    d.rounded_rectangle((cx - 120, cy - 40, cx + 100, cy + 130), 40, fill=(74, 42, 22), outline=(255, 138, 61), width=8)
-    d.rectangle((cx - 112, cy - 40, cx + 92, cy - 10), fill=(74, 42, 22))
-    d.line((cx - 120, cy - 40, cx + 100, cy - 40), fill=(255, 138, 61), width=8)
-    d.arc((cx + 70, cy - 10, cx + 160, cy + 80), -90, 90, fill=(255, 138, 61), width=8)
-    d.ellipse((cx - 170, cy + 140, cx + 160, cy + 170), outline=(255, 138, 61), width=6)
-    for k, x in enumerate((cx - 60, cx - 10, cx + 40)):
-        y0 = cy - 70 - (k % 2) * 14
-        for j in range(3):
-            d.arc((x - 18, y0 - 40 * j - 40, x + 18, y0 - 40 * j), 90 if j % 2 else 270, 270 if j % 2 else 90,
-                  fill=(243, 234, 216), width=5)
+    # the PodBlendz seal, right side
+    seal = _logo("cup-seal.png", 380)
+    if seal:
+        img.paste(seal, (790, 150), seal)
 
-    # brand
-    d.text((64, 52), "PodBlendz", font=_font("Inter-ExtraBold.otf", 36), fill=CREAM)
-    d.text((64 + d.textlength("PodBlendz", font=_font("Inter-ExtraBold.otf", 36)) + 16, 62),
-           "THE COFFEE HOUSE", font=_font("Inter-Bold.otf", 20), fill=(168, 154, 133))
+    # brand: icon + Pod(cream)Blendz(orange) + THE COFFEE HOUSE
+    x = 64
+    icon = _logo("cup-icon.png", 60)
+    if icon:
+        img.paste(icon, (x, 40), icon)
+        x += 60 + 16
+    fb = _font("Inter-ExtraBold.otf", 38)
+    d.text((x, 49), "Pod", font=fb, fill=CREAM)
+    x += d.textlength("Pod", font=fb)
+    d.text((x, 49), "Blendz", font=fb, fill=ORANGE)
+    x += d.textlength("Blendz", font=fb) + 18
+    d.text((x, 61), "THE COFFEE HOUSE", font=_font("Inter-Bold.otf", 20), fill=(168, 154, 133))
 
     # who sent it
     y = 136
