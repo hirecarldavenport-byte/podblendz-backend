@@ -183,6 +183,8 @@ app.include_router(ads_router)
 app.include_router(share_router)
 app.include_router(creators_router)
 app.include_router(subscribers_router)
+from podpal.weather import router as weather_router
+app.include_router(weather_router)
 app.include_router(pour_router)
 app.include_router(cups_router)
 
