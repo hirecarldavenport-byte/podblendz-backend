@@ -59,6 +59,10 @@ MAX_PER_SOURCE = 2
 
 SAMPLES_PER_GROUP = 8
 
+# questions about the medium itself (credits, "support the show") are noise: every podcast has them
+_META = re.compile(r"\b(podcast|podcasts|episode|episodes|listeners?|our show|this show|producers? and|editors?)\b",
+                   re.IGNORECASE)
+
 _AD = re.compile(
     r"\b(sponsor|sponsored by|brought to you by|promo code|discount code|use code|free trial|"
     r"subscribe|wherever you get (your )?podcasts|betterhelp|athletic greens|ag1|squarespace|"
@@ -252,7 +256,9 @@ Good questions sound like a curious person, not a textbook. Examples:
 Rules:
 - One question, under 18 words, that most of these clips would actually answer.
 - Use concrete words the speakers themselves use. Clever, abstract phrasing finds fewer clips.
-- If the clips are ads, show intros or outros, small talk, or don't share a real subject, set "topic" to false.
+- If the clips are ads, show intros or outros, credits (who produced or edited the show), requests to
+  support, rate or review the show, small talk, or don't share a real subject, set "topic" to false.
+- Never make the question about podcasts, episodes or listening; ask about the subject itself.
 
 Reply with JSON only:
 {{"topic": true, "theme": "2-4 words", "question": "...", "why_interesting": "one short sentence"}}"""
@@ -334,7 +340,7 @@ def main():
                 continue
             json.dump(qcache, open(qcache_path, "w", encoding="utf-8"), indent=1)
         q = qcache[key]
-        if not q.get("topic") or not q.get("question"):
+        if not q.get("topic") or not q.get("question") or _META.search(q["question"]):
             continue
         ideas.append({**gr, **q, "samples": samples})
         log(f"  {len(ideas):>3}. {q['question']}")
