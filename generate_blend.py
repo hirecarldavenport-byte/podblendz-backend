@@ -14,10 +14,12 @@ Needs the PODBLENDZ_API_KEY environment variable to publish.
 
 import argparse
 import asyncio
+import csv
 import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -263,7 +265,311 @@ CLOSING_LINE = (
 )
 
 
-def build_timeline(blend, query, dedupe=False):
+# ---------------------------------------------------------------------------
+# Cold open: the blend starts with its strongest few seconds, a Partner's voice
+# first when a Partner is in it, then one narrator line naming the show and the
+# question.  The hook clip plays again later, in its place.
+# ---------------------------------------------------------------------------
+
+PARTNERS_FILE = os.environ.get("PODBLENDZ_PARTNERS_FILE", "partner_shows.txt")
+HOOK_MIN_S = 7.0             # shortest hook worth playing
+HOOK_MAX_S = 16.0            # longest; past this it stops being a hook
+HOOK_LEAD_MS = 300           # a breath before a hook that starts mid-clip
+HOOK_TRAIL_MS = 700          # let the last word ring out
+HOOK_CANDIDATES = 12         # sentence runs offered to GPT to choose from
+LAST_HOOK = {}               # what the last build_timeline used, saved in the metadata
+HOOK_MIN_RELEVANCE = 60      # a Partner clip must score this to open a blend
+ROTATION_MARGIN = 10         # hooks this close in strength count as a tie
+ROTATION_DAYS = 30           # how far back "recent openings" looks
+OPENINGS_LOG = os.environ.get("PODBLENDZ_OPENINGS_LOG", "media/openings_log.csv")
+
+_HOOK_FILLER = {"the", "a", "an", "of", "and", "with", "podcast", "show"}
+
+
+def _name_tokens(text):
+    return {t for t in re.split(r"[^a-z0-9]+", str(text or "").lower()) if t and t not in _HOOK_FILLER}
+
+
+def load_partners(path=PARTNERS_FILE):
+    """Partner shows, one per line, optionally with a plan after a bar:
+        As A Man Readeth | Growth
+    Any spelling works ('as_a_man_readeth' too).  Lines starting with # are notes.
+    Read fresh on every build.  The plan is used for reports, never to override the hook."""
+    out = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if not line:
+                    continue
+                name, _, plan = line.partition("|")
+                toks = _name_tokens(name)
+                if toks:
+                    out.append({"name": name.strip(), "tokens": toks, "plan": plan.strip() or "Free"})
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def partner_of(step, partners):
+    """The Partner a clip belongs to (every word of its name appears in the clip's
+    show names or paths), or None."""
+    if not partners:
+        return None
+    have = set()
+    for k in ("podcast_id", "podcast_title", "audio_file", "source_file"):
+        have |= _name_tokens(step.get(k))
+    for p in partners:
+        if p["tokens"] <= have:
+            return p
+    return None
+
+
+def is_partner_step(step, partners):
+    return partner_of(step, partners) is not None
+
+
+def _sentences(text):
+    parts = re.split(r"(?<=[.!?])\s+", " ".join(str(text or "").split()))
+    return [p for p in parts if p]
+
+
+def _hook_windows(step):
+    """Runs of whole sentences whose estimated length is a good hook.
+    Timing is estimated from the clip's speaking rate (words per second)."""
+    sents = _sentences(step.get("text"))
+    counts = [len(s.split()) for s in sents]
+    total_words = sum(counts)
+    dur = float(step["end"]) - float(step["start"])
+    if not sents or total_words == 0 or dur <= 0:
+        return [], 0.0
+    wps = total_words / dur
+    windows = []
+    before = 0
+    for i in range(len(sents)):
+        words = 0
+        for j in range(i, len(sents)):
+            words += counts[j]
+            secs = words / wps
+            if secs > HOOK_MAX_S:
+                break
+            if secs >= HOOK_MIN_S:
+                windows.append({"i": i, "j": j, "before": before, "words": words,
+                                "text": " ".join(sents[i:j + 1])})
+        before += counts[i]
+    return windows, wps
+
+
+def _ask_best_window(windows, query, show):
+    """GPT picks the run most likely to keep someone listening.  Falls back to
+    the first run (the clip's own opening, whose start time is exact)."""
+    if len(windows) == 1:
+        return windows[0]
+    offered = windows[:HOOK_CANDIDATES]
+    listing = "\n".join(f"{n + 1}. {w['text']}" for n, w in enumerate(offered))
+    try:
+        answer = chat(f"""
+You are choosing the first few seconds of a podcast blend about: {query}
+The speaker is from {show}. Here are possible openings, each a few sentences long:
+
+{listing}
+
+Pick the one that would make a listener most want to keep listening:
+a surprising claim, a strong opinion, a vivid personal moment or a sharp question.
+Avoid greetings, filler, setup, ads, and lines that only make sense with context.
+Reply with the number only.
+""")
+        match = re.search(r"\d+", answer or "")
+        if match and 1 <= int(match.group()) <= len(offered):
+            return offered[int(match.group()) - 1]
+    except Exception as exc:
+        log.warning("Hook choice failed (%s); using the clip's opening", exc)
+    return windows[0]
+
+
+def _rate_hook(text, query):
+    """0-100: how strongly these words would keep a new listener listening."""
+    try:
+        answer = chat(f"""
+A podcast blend about "{query}" could open with this line:
+
+"{text}"
+
+Rate from 0 to 100 how strongly it would make a new listener keep listening
+(surprising, specific, emotional or provocative scores high; generic, slow,
+or needing context scores low). Reply with the number only.
+""")
+        match = re.search(r"\d{1,3}", answer or "")
+        if match:
+            return max(0, min(100, int(match.group())))
+    except Exception as exc:
+        log.warning("Hook rating failed (%s)", exc)
+    return 50
+
+
+# ---- openings log: who opened which blend, for rotation and Partner reports ----
+
+def _log_rows():
+    try:
+        with open(OPENINGS_LOG, encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+    except FileNotFoundError:
+        return []
+
+
+def recent_openings(show, days=ROTATION_DAYS):
+    """How many published blends this show opened in the last `days` days."""
+    cutoff = datetime.now(timezone.utc).timestamp() - days * 86400
+    n = 0
+    for row in _log_rows():
+        if row.get("show") != show:
+            continue
+        try:
+            if datetime.fromisoformat(row.get("date", "")).timestamp() >= cutoff:
+                n += 1
+        except ValueError:
+            continue
+    return n
+
+
+def record_opening(payload):
+    """Add a published blend's opener to the log (once per blend)."""
+    hook = payload.get("hook") or {}
+    if not hook.get("show"):
+        return
+    blend_id = str(payload.get("id"))
+    rows = _log_rows()
+    if any(r.get("blend_id") == blend_id for r in rows):
+        return
+    new = not os.path.exists(OPENINGS_LOG)
+    try:
+        with open(OPENINGS_LOG, "a", encoding="utf-8", newline="") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(["date", "blend_id", "show", "partner", "plan", "featured", "how", "title"])
+            w.writerow([datetime.now(timezone.utc).isoformat(timespec="seconds"), blend_id,
+                        hook.get("show"), "yes" if hook.get("partner") else "no", hook.get("plan") or "",
+                        "yes" if hook.get("featured") else "no", hook.get("how") or "",
+                        payload.get("title") or ""])
+        log.info("Opening logged: %s opened %s", hook.get("show"), payload.get("title"))
+    except OSError as exc:
+        log.warning("Could not write %s (%s)", OPENINGS_LOG, exc)
+
+
+def _hook_from(step, query, show):
+    """Best sentence run of one clip, with its start and end in milliseconds."""
+    windows, wps = _hook_windows(step)
+    if not windows:
+        return None
+    w = _ask_best_window(windows, query, show)
+    start_s, end_s = float(step["start"]), float(step["end"])
+    t0 = start_s + w["before"] / wps
+    t1 = start_s + (w["before"] + w["words"]) / wps
+    exact_start = w["i"] == 0 and step.get("refined")
+    lead = REFINED_LEAD_MS if exact_start else HOOK_LEAD_MS
+    return {
+        "clip_id": step["audio_file"],
+        "start_ms": max(0, int(t0 * 1000) - lead),
+        "end_ms": int(min(t1, end_s) * 1000) + HOOK_TRAIL_MS,
+        "text": w["text"],
+        "show": show,
+    }
+
+
+def pick_hook(blend, query, partners=None, featured=None):
+    """Who opens the blend, and with which seconds.
+
+    1. A featured show (--feature) opens its own featured blend.
+    2. Otherwise each Partner in the blend whose clip clears HOOK_MIN_RELEVANCE puts
+       forward its best line; the strongest line wins, and when two are within
+       ROTATION_MARGIN points, the Partner with fewer recent openings goes first.
+       Paying more does not override this: plans buy featured blends instead.
+    3. No Partner qualifies: the best line among the most relevant clips opens.
+    Returns the hook plus `also`, the other Partners in the blend (named after it)."""
+    partners = list(partners or [])
+    speakers = [s for s in blend if s.get("type") == "speaker" and s.get("text")
+                and s.get("audio_file") and s.get("start") is not None and s.get("end") is not None]
+    if not speakers:
+        return None
+
+    def show_of(step):
+        return pretty_show(canonical_creator(step.get("podcast_title")) or creator_from_path(step.get("audio_file")))
+
+    # every Partner present, best clip first
+    best_by_partner = {}
+    for s in sorted(speakers, key=lambda s: s.get("relevance") or 0, reverse=True):
+        p = partner_of(s, partners)
+        if p and p["name"] not in best_by_partner:
+            best_by_partner[p["name"]] = (p, s)
+
+    # 1. featured blend: the featured show opens
+    if featured:
+        ftoks = [{"name": f, "tokens": _name_tokens(f), "plan": ""} for f in featured if _name_tokens(f)]
+        fsteps = sorted([s for s in speakers if partner_of(s, ftoks)],
+                        key=lambda s: s.get("relevance") or 0, reverse=True)
+        for step in fsteps[:3]:
+            hook = _hook_from(step, query, show_of(step))
+            if hook:
+                p = partner_of(step, partners)
+                hook.update(partner=bool(p), plan=(p or {}).get("plan", ""), featured=True,
+                            how="featured blend")
+                hook["also"] = [show_of(s) for n, (q, s) in best_by_partner.items()
+                                if show_of(s) != hook["show"]]
+                return hook
+
+    # 2. Partners compete on the strength of their best line, with a fair rotation
+    contenders = []
+    for name, (p, step) in best_by_partner.items():
+        if (step.get("relevance") or 0) < HOOK_MIN_RELEVANCE:
+            log.info("Partner %s is in the blend but its best clip (%s) is below %d to open",
+                     name, step.get("relevance"), HOOK_MIN_RELEVANCE)
+            continue
+        hook = _hook_from(step, query, show_of(step))
+        if not hook:
+            continue
+        hook["score"] = _rate_hook(hook["text"], query)
+        hook["recent"] = recent_openings(hook["show"])
+        hook.update(partner=True, plan=p["plan"], featured=False)
+        contenders.append(hook)
+    if contenders:
+        contenders.sort(key=lambda h: h["score"], reverse=True)
+        top = contenders[0]["score"]
+        close = [h for h in contenders if h["score"] >= top - ROTATION_MARGIN]
+        pick = sorted(close, key=lambda h: (h["recent"], -h["score"]))[0]
+        for h in contenders:
+            log.info("Hook candidate %s: strength %d, opened %d in %d days",
+                     h["show"], h["score"], h["recent"], ROTATION_DAYS)
+        pick["how"] = ("strongest line" if pick is contenders[0]
+                       else "rotation (within %d points, fewer recent openings)" % ROTATION_MARGIN)
+        pick["also"] = [show_of(s) for n, (q, s) in best_by_partner.items() if show_of(s) != pick["show"]]
+        return pick
+
+    # 3. no Partner can open: the best line among the most relevant clips
+    for step in sorted(speakers, key=lambda s: s.get("relevance") or 0, reverse=True)[:3]:
+        hook = _hook_from(step, query, show_of(step))
+        if hook:
+            hook.update(partner=False, plan="", featured=False, how="most relevant clip")
+            hook["also"] = [show_of(s) for n, (q, s) in best_by_partner.items()]
+            return hook
+    return None
+
+
+def _join(names):
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def hook_line(hook, query):
+    """The narrator line after the hook: who that was, the other Partners in the
+    blend, and today's question."""
+    q = query.strip()
+    if q and q[-1] not in "?!.":
+        q += "."
+    also = [a for a in (hook.get("also") or []) if a][:3]
+    middle = f" Also in today's blend: {_join(also)}." if also else ""
+    return f"That was {hook['show']}.{middle} Today on PodBlendz: {q}"
+
+
+def build_timeline(blend, query, dedupe=False, cold_open=True, partners=None, featured=None):
     """Returns (clips, number_of_real_speaker_clips)."""
     os.makedirs("media", exist_ok=True)
 
@@ -286,17 +592,45 @@ def build_timeline(blend, query, dedupe=False):
     def add_silence(ms):
         clips.append(ClipRange(create_silence(ms, media_path("silence")), 0, ms))
 
-    # Opening: what the episode is about and why it matters, then who you will hear from
-    opening = (generate_intro(query).strip() + " " + roster_line(shows_in_order(blend))).strip()
-    log.info("Opening: %s", opening)
-    intro_audio = generate_tts(opening, media_path("intro"))
-    if intro_audio:
-        add_audio(intro_audio)
+    LAST_HOOK.clear()
+    hook = pick_hook(blend, query, partners, featured) if cold_open else None
+    if hook:
+        # Cold open: the hook, a beat, one line naming the show and the question
+        log.info("Cold open (%s%s, %s, %.1f s): %s", hook["show"], ", Partner" if hook["partner"] else "",
+                 hook.get("how"), (hook["end_ms"] - hook["start_ms"]) / 1000, hook["text"])
+        clips.append(ClipRange(hook["clip_id"], hook["start_ms"], hook["end_ms"]))
+        add_silence(500)
+        line = hook_line(hook, query)
+        log.info("Opening: %s", line)
+        line_audio = generate_tts(line, media_path("intro"))
+        if line_audio:
+            add_audio(line_audio)
+        else:
+            log.warning("The line after the cold open could not be recorded.")
+        add_silence(700)
+        LAST_HOOK.update({k: hook.get(k) for k in ("show", "partner", "plan", "featured", "how", "also",
+                                                   "start_ms", "end_ms", "text")})
     else:
-        log.warning("The opening narration could not be recorded, so this blend has no introduction.")
-    add_silence(700)
+        if cold_open:
+            log.info("No clip had a usable hook; using the classic opening.")
+        # Classic opening: what the episode is about and why it matters, then who you will hear from
+        opening = (generate_intro(query).strip() + " " + roster_line(shows_in_order(blend))).strip()
+        log.info("Opening: %s", opening)
+        intro_audio = generate_tts(opening, media_path("intro"))
+        if intro_audio:
+            add_audio(intro_audio)
+        else:
+            log.warning("The opening narration could not be recorded, so this blend has no introduction.")
+        add_silence(700)
 
+    first_step = True
     for step in blend:
+        # build_blend starts with its own spoken opening; after a cold open it would be a
+        # second introduction, so it is skipped.
+        if first_step:
+            first_step = False
+            if hook and step.get("type") == "narration":
+                continue
         if len(clips) > MAX_SEGMENTS:
             break
 
@@ -538,6 +872,8 @@ def build_metadata(blend_id, query, blend, output_path, duration, speaker_clips,
         "episode_objects": episode_objects,
         "topics": [query],
         "confidence": confidence if confidence is not None else compute_confidence(blend, creators, board),
+        # the cold-open clip, for reels and social posts (empty with --classic-open)
+        "hook": dict(LAST_HOOK) if LAST_HOOK else None,
         "created_at": datetime.now(timezone.utc),
     }
 
@@ -801,6 +1137,8 @@ def parse_args(argv):
                    help='set the board yourself, e.g. --board "Brain Health" (skips the automatic pick)')
     p.add_argument("--no-refine", action="store_true",
                    help="skip re-cutting clips on complete thoughts (old fixed padding)")
+    p.add_argument("--classic-open", action="store_true",
+                   help="start with the narrator's introduction instead of a cold open")
     p.add_argument("--republish", metavar="JSON", help="re-send a saved metadata file")
     p.add_argument("--upload-claims", metavar="BLEND_ID",
                    help="send just the What-we-checked report for a published blend")
@@ -834,6 +1172,7 @@ def main(argv=None):
         if not publish(payload, key):
             return 2
         upload_claims(payload.get("id"), payload.get("board"))
+        record_opening(payload)
         try:
             save_local(payload)
         except Exception as exc:
@@ -898,7 +1237,12 @@ def main(argv=None):
         return 4
 
     blend_id = str(uuid.uuid4())
-    clips, speaker_clips = build_timeline(blend, query, dedupe=args.dedupe)
+    partners = load_partners()
+    if partners:
+        log.info("Partner shows on file: %d (%s)", len(partners), PARTNERS_FILE)
+    clips, speaker_clips = build_timeline(blend, query, dedupe=args.dedupe,
+                                          cold_open=not args.classic_open,
+                                          partners=partners, featured=args.feature)
     log.info("Timeline segments: %d (speaker clips: %d)", len(clips), speaker_clips)
     log.info("Narration lines recorded: %d, failed: %d", TTS_STATS["ok"], TTS_STATS["failed"])
 
@@ -957,6 +1301,7 @@ def main(argv=None):
         return 6
     elif publish(payload, key):
         upload_claims(blend_id, payload.get("board"))
+        record_opening(payload)
         save_local(metadata)
         log.info("Published and saved: %s", blend_id)
     else:

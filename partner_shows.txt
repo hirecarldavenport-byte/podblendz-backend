@@ -1,0 +1,7 @@
+# Partner shows: name | plan  (plan = Free, Starter, Growth, Network or Pilot)
+# In a mixed blend, the Partner with the strongest line opens; close calls rotate to
+# whoever opened least in the last 30 days. Plans buy featured blends (--feature),
+# not the opening of mixed blends. Lines starting with # are notes.
+As A Man Readeth | Pilot
+Creating a Life Worth Living | Pilot
+# I'm Not A Lawyer But The Debrief | Pilot   (remove the # when Melanie's partnership starts)
